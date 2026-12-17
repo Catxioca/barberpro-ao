@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   BarChart3,
+  Bell,
   CalendarClock,
   Contact,
   ExternalLink,
@@ -33,6 +34,7 @@ export function PortalShell({ session, children }: PortalShellProps) {
           { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
           { href: '/caixa', label: 'Caixa', icon: Wallet },
           { href: '/clientes', label: 'Clientes', icon: Contact },
+          { href: '/lembretes', label: 'Lembretes', icon: Bell },
           { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
           { href: '/barbeiros', label: 'Barbeiros', icon: Users },
           { href: '/servicos', label: 'Serviços', icon: Sparkles },

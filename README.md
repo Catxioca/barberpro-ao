@@ -69,6 +69,19 @@ Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Por
 
 ---
 
+## ✨ O que está incluído na Fase 4 (Pagamento Online + Lembretes WhatsApp)
+
+- **Pagamento Online na Marcação (`/barbearia/[nome]`):**
+  - Opções **Pagar no Local (padrão)** e **Pagar Agora com Multicaixa Express**.
+  - Ao escolher Multicaixa Express, mostra a instrução de PIN, processa via `/api/pagamento/multicaixa` (`src/lib/payments.ts` → `processPayment()` em modo teste com `"Pagamento simulado aprovado"`), marca `payment_status = 'pago'` e deixa a marcação logo como **Confirmada**.
+  - No **Caixa (`/caixa`)**, cada pagamento indica claramente se foi **Online** ou **No Local**.
+- **Confirmação por WhatsApp na Página Pública:**
+  - Botão grande verde **"Confirmar no WhatsApp da Barbearia"** com mensagem automática pronta com serviço, data, hora, barbeiro e nome do cliente.
+- **Lembretes Automáticos WhatsApp (`/lembretes`):**
+  - Página protegida do Dono com todas as marcações de amanhã, botão individual **"Enviar Lembrete"** com mensagem pronta e botão **"Enviar para Todos de Amanhã"** com fila de links WhatsApp um por um.
+
+---
+
 ## 🛠️ Tecnologias
 
 - **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
@@ -175,8 +188,9 @@ Abra no navegador:
    - Adiciona colunas `phone`, `photo_url` e `email` em `barbers`, e expande os estados de `appointments`.
    - Cria `user_profiles` (permissões `dono` e `barbeiro`), `cash_entries` (caixa automático ao concluir marcação) e `barber_blocks` (bloqueios de Almoço/Folga).
    - Configura o trigger automático de caixa e as políticas RLS da Fase 2.
-5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql).
-   - Adiciona `payment_method` (`dinheiro`, `multicaixa_express`, `tpa`) em `appointments` e `cash_entries`, actualiza o trigger de fecho automático e adiciona índices para Clientes, Caixa e Relatórios.
+5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql) e [`supabase/migrations/004_fase4.sql`](./supabase/migrations/004_fase4.sql).
+   - `003_fase3.sql`: adiciona `payment_method` (`dinheiro`, `multicaixa_express`, `tpa`) e índices de analítica.
+   - `004_fase4.sql`: adiciona `payment_status` (`pendente`, `pago`, `pago_no_local`), `payment_channel` (`online`, `local`), `payment_reference` e trigger de entrada automática no caixa para pagamentos online.
 6. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
 7. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
 

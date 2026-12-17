@@ -1,4 +1,10 @@
-import type { AppointmentRecord, Barber, PaymentMethod, StorageMode } from './booking';
+import type {
+  AppointmentRecord,
+  Barber,
+  PaymentChannel,
+  PaymentMethod,
+  StorageMode,
+} from './booking';
 
 export type UserRole = 'dono' | 'barbeiro';
 
@@ -67,6 +73,7 @@ export interface CashEntry {
   description: string;
   amountKz: number;
   paymentMethod: PaymentMethod;
+  paymentChannel: PaymentChannel;
   entryDate: string; // YYYY-MM-DD
   entryTime?: string;
   createdAt: string;
@@ -128,6 +135,10 @@ export interface CashClosingData {
   date: string;
   totalRevenueKz: number;
   totalPayments: number;
+  onlineRevenueKz: number;
+  onlinePaymentsCount: number;
+  localRevenueKz: number;
+  localPaymentsCount: number;
   byPaymentMethod: CashByPaymentMethod[];
   byBarber: CashByBarber[];
   payments: CashEntry[];
@@ -174,5 +185,31 @@ export interface ReportsData {
     byBarber: CashByBarber[];
   };
   whatsappReportText: string;
+  mode: StorageMode;
+}
+
+// Fase 4: Lembretes WhatsApp
+export interface ReminderItem {
+  appointmentId: string;
+  referenceCode: string;
+  customerName: string;
+  customerPhone: string;
+  serviceName: string;
+  barberName: string;
+  barbershopName: string;
+  priceKz: number;
+  date: string;
+  time: string;
+  status: AppointmentRecord['status'];
+  paymentStatus: AppointmentRecord['paymentStatus'];
+  paymentChannel: PaymentChannel;
+  whatsappMessage: string;
+  whatsappUrl: string;
+}
+
+export interface RemindersData {
+  date: string;
+  barbershopName: string;
+  reminders: ReminderItem[];
   mode: StorageMode;
 }
