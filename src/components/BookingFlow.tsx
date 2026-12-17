@@ -646,15 +646,26 @@ export function BookingFlow({ profile }: BookingFlowProps) {
                       : 'border-white/10 bg-obsidian-950/70 hover:border-gold-500/45'
                   }`}
                 >
-                  <div
-                    className={`flex h-16 w-16 items-center justify-center rounded-full border-2 font-display text-lg font-bold ${
-                      selected
-                        ? 'border-gold-400 bg-gold-500 text-obsidian-950'
-                        : 'border-gold-500/40 bg-obsidian-800 text-gold-300'
-                    }`}
-                  >
-                    {barber.avatarInitials}
-                  </div>
+                  {barber.photoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={barber.photoUrl}
+                      alt={barber.name}
+                      className={`h-16 w-16 rounded-full border-2 object-cover ${
+                        selected ? 'border-gold-400' : 'border-gold-500/40'
+                      }`}
+                    />
+                  ) : (
+                    <div
+                      className={`flex h-16 w-16 items-center justify-center rounded-full border-2 font-display text-lg font-bold ${
+                        selected
+                          ? 'border-gold-400 bg-gold-500 text-obsidian-950'
+                          : 'border-gold-500/40 bg-obsidian-800 text-gold-300'
+                      }`}
+                    >
+                      {barber.avatarInitials}
+                    </div>
+                  )}
                   <h3 className="mt-4 text-base font-bold text-white">{barber.name}</h3>
                   <p className="mt-1 text-xs text-white/60">{barber.specialty}</p>
                   <span className="mt-3 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] text-white/70">

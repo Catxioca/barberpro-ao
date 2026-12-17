@@ -1,0 +1,1052 @@
+import { BookingError } from './booking-repository';
+import {
+  readDemoSnapshot,
+  type DemoBarberRecord,
+  type DemoStoreSnapshot,
+} from './demo-state';
+import {
+  getLuandaNow,
+  isValidIsoDate,
+  isValidTimeSlot,
+  normalizeAngolaPhone,
+} from './format';
+import { getAuthenticatedSupabaseClient } from './supabase';
+import type { AppointmentRecord, AppointmentStatus, BarberService } from '@/types/booking';
+import type {
+  AuthSession,
+  BarberAgendaData,
+  BarberBlock,
+  BarberWithRevenue,
+  BlockReason,
+  CashEntry,
+  DashboardData,
+} from '@/types/management';
+
+function getMonthPrefix(isoDate: string): string {
+  return isoDate.slice(0, 7); // YYYY-MM
+}
+
+function computeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'BP';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export async function getOwnerDashboardData(
+  session: AuthSession,
+  dateInput?: string,
+  barberFilter?: string,
+  statusFilter?: string
+): Promise<DashboardData> {
+  const today = getLuandaNow().date;
+  const targetDate = dateInput && isValidIsoDate(dateInput) ? dateInput : today;
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const [
+      { data: apptsRows },
+      { data: allCustomerRows },
+      { data: cashRows },
+      { data: barbersRows },
+      { data: servicesRows },
+    ] = await Promise.all([
+      supabase
+        .from('appointments')
+        .select('*')
+        .eq('barbershop_id', session.barbershopId)
+        .eq('appointment_date', targetDate)
+        .order('appointment_time', { ascending: true }),
+      supabase
+        .from('appointments')
+        .select('customer_phone')
+        .eq('barbershop_id', session.barbershopId)
+        .neq('status', 'cancelada'),
+      supabase
+        .from('cash_entries')
+        .select('amount_kz, appointment_id')
+        .eq('barbershop_id', session.barbershopId)
+        .eq('entry_date', targetDate),
+      supabase
+        .from('barbers')
+        .select('*')
+        .eq('barbershop_id', session.barbershopId)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('services')
+        .select('id, name')
+        .eq('barbershop_id', session.barbershopId),
+    ]);
+
+    const barberMap = new Map<string, string>();
+    const barbers = (barbersRows ?? []).map((row) => {
+      barberMap.set(row.id, row.name);
+      return {
+        id: row.id,
+        barbershopId: row.barbershop_id,
+        name: row.name,
+        specialty: row.specialty ?? '',
+        experienceYears: row.experience_years ?? 3,
+        avatarInitials: row.avatar_initials ?? computeInitials(row.name),
+        phone: row.phone ?? '+244 923 000 000',
+        photoUrl: row.photo_url ?? null,
+        active: row.active ?? true,
+      };
+    });
+
+    const serviceMap = new Map<string, string>();
+    (servicesRows ?? []).forEach((s) => serviceMap.set(s.id, s.name));
+
+    const allDayAppointments: AppointmentRecord[] = (apptsRows ?? []).map((row) => ({
+      id: row.id,
+      referenceCode: row.reference_code,
+      barbershopSlug: session.barbershopSlug,
+      barbershopName: session.barbershopName,
+      serviceId: row.service_id,
+      serviceName: serviceMap.get(row.service_id) ?? 'Serviço',
+      priceKz: row.price_kz,
+      barberId: row.barber_id,
+      barberName: barberMap.get(row.barber_id) ?? 'Barbeiro',
+      date: row.appointment_date,
+      time: row.appointment_time,
+      customerName: row.customer_name,
+      customerPhone: row.customer_phone,
+      status: row.status as AppointmentStatus,
+      notes: row.notes ?? undefined,
+      createdAt: row.created_at,
+      completedAt: row.completed_at ?? null,
+      mode: 'supabase',
+    }));
+
+    const cashFromEntries = (cashRows ?? []).reduce((sum, row) => sum + (row.amount_kz ?? 0), 0);
+    const completedRevenueFallback = allDayAppointments
+      .filter((a) => a.status === 'concluida')
+      .reduce((sum, a) => sum + a.priceKz, 0);
+
+    const revenueTodayKz = cashRows && cashRows.length > 0 ? cashFromEntries : completedRevenueFallback;
+    const cutsToday = allDayAppointments.filter((a) => a.status === 'concluida').length;
+    const pendingCount = allDayAppointments.filter(
+      (a) => a.status === 'pendente' || a.status === 'confirmada'
+    ).length;
+
+    const uniqueCustomers = new Set(
+      (allCustomerRows ?? []).map((r) => (r.customer_phone ?? '').replace(/\D/g, '')).filter(Boolean)
+    );
+
+    const filteredAppointments = allDayAppointments.filter((item) => {
+      if (barberFilter && barberFilter !== 'todos' && item.barberId !== barberFilter) return false;
+      if (statusFilter && statusFilter !== 'todos' && item.status !== statusFilter) return false;
+      return true;
+    });
+
+    return {
+      date: targetDate,
+      metrics: {
+        revenueTodayKz,
+        cutsToday,
+        totalAppointmentsToday: allDayAppointments.filter((a) => a.status !== 'cancelada').length,
+        pendingCount,
+        totalClients: uniqueCustomers.size,
+      },
+      appointments: filteredAppointments,
+      barbers,
+      mode: 'supabase',
+    };
+  }
+
+  // Modo demonstração
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const dayAppointments = snapshot.appointments
+    .filter((a) => a.date === targetDate)
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  const revenueTodayKz = snapshot.cashEntries
+    .filter((entry) => entry.entryDate === targetDate)
+    .reduce((sum, entry) => sum + entry.amountKz, 0);
+
+  const cutsToday = dayAppointments.filter((a) => a.status === 'concluida').length;
+  const pendingCount = dayAppointments.filter(
+    (a) => a.status === 'pendente' || a.status === 'confirmada'
+  ).length;
+
+  const uniqueClients = new Set(
+    snapshot.appointments
+      .filter((a) => a.status !== 'cancelada')
+      .map((a) => a.customerPhone.replace(/\D/g, ''))
+      .filter(Boolean)
+  );
+
+  const filteredAppointments = dayAppointments.filter((item) => {
+    if (barberFilter && barberFilter !== 'todos' && item.barberId !== barberFilter) return false;
+    if (statusFilter && statusFilter !== 'todos' && item.status !== statusFilter) return false;
+    return true;
+  });
+
+  return {
+    date: targetDate,
+    metrics: {
+      revenueTodayKz,
+      cutsToday,
+      totalAppointmentsToday: dayAppointments.filter((a) => a.status !== 'cancelada').length,
+      pendingCount,
+      totalClients: uniqueClients.size,
+    },
+    appointments: filteredAppointments,
+    barbers: snapshot.barbers,
+    mode: 'demo',
+  };
+}
+
+export async function updateAppointmentStatus(
+  session: AuthSession,
+  appointmentId: string,
+  nextStatus: AppointmentStatus
+): Promise<{
+  appointment: AppointmentRecord;
+  cashAddedKz: number;
+  demoPartial?: Partial<DemoStoreSnapshot>;
+}> {
+  if (!['pendente', 'confirmada', 'concluida', 'cancelada'].includes(nextStatus)) {
+    throw new BookingError('Estado de marcação inválido.', 400, 'INVALID_STATUS');
+  }
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const { data: existing, error: fetchError } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .eq('barbershop_id', session.barbershopId)
+      .maybeSingle();
+
+    if (fetchError || !existing) {
+      throw new BookingError('Marcação não encontrada.', 404, 'APPOINTMENT_NOT_FOUND');
+    }
+
+    if (session.role === 'barbeiro' && existing.barber_id !== session.barberId) {
+      throw new BookingError('Sem permissão para alterar marcações de outro barbeiro.', 403, 'FORBIDDEN');
+    }
+
+    const updatePayload: Record<string, unknown> = { status: nextStatus };
+    if (nextStatus === 'concluida') {
+      updatePayload.completed_at = new Date().toISOString();
+    }
+
+    const { data: updated, error: updateError } = await supabase
+      .from('appointments')
+      .update(updatePayload)
+      .eq('id', appointmentId)
+      .select('*')
+      .single();
+
+    if (updateError || !updated) {
+      throw new BookingError('Não foi possível actualizar o estado da marcação.', 500, 'DB_UPDATE_ERROR');
+    }
+
+    let cashAddedKz = 0;
+    if (nextStatus === 'concluida' && existing.status !== 'concluida') {
+      cashAddedKz = updated.price_kz;
+      // Trigger em 002_fase2.sql já insere em cash_entries; reforçamos com upsert idempotente
+      await supabase.from('cash_entries').upsert(
+        {
+          barbershop_id: session.barbershopId,
+          appointment_id: updated.id,
+          barber_id: updated.barber_id,
+          description: `Atendimento concluído — ${updated.customer_name}`,
+          amount_kz: updated.price_kz,
+          entry_date: updated.appointment_date,
+        },
+        { onConflict: 'appointment_id', ignoreDuplicates: true }
+      );
+    }
+
+    return {
+      appointment: {
+        id: updated.id,
+        referenceCode: updated.reference_code,
+        barbershopSlug: session.barbershopSlug,
+        barbershopName: session.barbershopName,
+        serviceId: updated.service_id,
+        serviceName: 'Serviço',
+        priceKz: updated.price_kz,
+        barberId: updated.barber_id,
+        barberName: session.barberName ?? 'Barbeiro',
+        date: updated.appointment_date,
+        time: updated.appointment_time,
+        customerName: updated.customer_name,
+        customerPhone: updated.customer_phone,
+        status: updated.status as AppointmentStatus,
+        notes: updated.notes ?? undefined,
+        createdAt: updated.created_at,
+        completedAt: updated.completed_at ?? null,
+        mode: 'supabase',
+      },
+      cashAddedKz,
+    };
+  }
+
+  // Modo demonstração
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const index = snapshot.appointments.findIndex((a) => a.id === appointmentId);
+  if (index === -1) {
+    throw new BookingError('Marcação não encontrada.', 404, 'APPOINTMENT_NOT_FOUND');
+  }
+
+  const existing = snapshot.appointments[index];
+  if (session.role === 'barbeiro' && existing.barberId !== session.barberId) {
+    throw new BookingError('Sem permissão para alterar marcações de outro barbeiro.', 403, 'FORBIDDEN');
+  }
+
+  const updated: AppointmentRecord = {
+    ...existing,
+    status: nextStatus,
+    completedAt: nextStatus === 'concluida' ? new Date().toISOString() : existing.completedAt,
+  };
+
+  const nextAppointments = [...snapshot.appointments];
+  nextAppointments[index] = updated;
+
+  let nextCashEntries = snapshot.cashEntries;
+  let cashAddedKz = 0;
+
+  if (nextStatus === 'concluida') {
+    const alreadyInCash = snapshot.cashEntries.some((c) => c.appointmentId === updated.id);
+    if (!alreadyInCash) {
+      const entry: CashEntry = {
+        id: crypto.randomUUID(),
+        barbershopId: session.barbershopId,
+        appointmentId: updated.id,
+        barberId: updated.barberId,
+        description: `${updated.serviceName} — ${updated.customerName}`,
+        amountKz: updated.priceKz,
+        entryDate: updated.date,
+        createdAt: new Date().toISOString(),
+      };
+      nextCashEntries = [...snapshot.cashEntries, entry];
+      cashAddedKz = updated.priceKz;
+    }
+  }
+
+  return {
+    appointment: updated,
+    cashAddedKz,
+    demoPartial: {
+      appointments: nextAppointments,
+      cashEntries: nextCashEntries,
+    },
+  };
+}
+
+export async function listBarbersWithRevenue(session: AuthSession): Promise<BarberWithRevenue[]> {
+  const today = getLuandaNow().date;
+  const monthPrefix = getMonthPrefix(today);
+  const monthStart = `${monthPrefix}-01`;
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const [{ data: barbersRows }, { data: cashRows }] = await Promise.all([
+      supabase
+        .from('barbers')
+        .select('*')
+        .eq('barbershop_id', session.barbershopId)
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('cash_entries')
+        .select('barber_id, amount_kz, entry_date')
+        .eq('barbershop_id', session.barbershopId)
+        .gte('entry_date', monthStart),
+    ]);
+
+    return (barbersRows ?? []).map((row) => {
+      const barberEntries = (cashRows ?? []).filter((c) => c.barber_id === row.id);
+      const todayEntries = barberEntries.filter((c) => c.entry_date === today);
+
+      return {
+        id: row.id,
+        barbershopId: row.barbershop_id,
+        name: row.name,
+        specialty: row.specialty ?? 'Corte Clássico & Degradê',
+        experienceYears: row.experience_years ?? 3,
+        avatarInitials: row.avatar_initials ?? computeInitials(row.name),
+        phone: row.phone ?? '+244 923 000 000',
+        photoUrl: row.photo_url ?? null,
+        email: row.email ?? null,
+        active: row.active ?? true,
+        revenueTodayKz: todayEntries.reduce((sum, e) => sum + (e.amount_kz ?? 0), 0),
+        revenueMonthKz: barberEntries.reduce((sum, e) => sum + (e.amount_kz ?? 0), 0),
+        cutsToday: todayEntries.length,
+        cutsMonth: barberEntries.length,
+      };
+    });
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  return snapshot.barbers.map((barber) => {
+    const monthEntries = snapshot.cashEntries.filter(
+      (entry) => entry.barberId === barber.id && entry.entryDate.startsWith(monthPrefix)
+    );
+    const todayEntries = monthEntries.filter((entry) => entry.entryDate === today);
+
+    return {
+      ...barber,
+      revenueTodayKz: todayEntries.reduce((sum, e) => sum + e.amountKz, 0),
+      revenueMonthKz: monthEntries.reduce((sum, e) => sum + e.amountKz, 0),
+      cutsToday: todayEntries.length,
+      cutsMonth: monthEntries.length,
+    };
+  });
+}
+
+export interface BarberUpsertInput {
+  name: string;
+  phone: string;
+  specialty: string;
+  photoUrl?: string | null;
+  experienceYears?: number;
+  active?: boolean;
+}
+
+export async function createBarber(
+  session: AuthSession,
+  input: BarberUpsertInput
+): Promise<{ barber: DemoBarberRecord; demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const name = input.name?.trim() ?? '';
+  const specialty = input.specialty?.trim() || 'Corte Clássico & Degradê';
+  const phone = normalizeAngolaPhone(input.phone?.trim() || '+244 923 000 000');
+  const photoUrl = input.photoUrl?.trim() || null;
+  const experienceYears = Math.max(1, Math.min(40, Number(input.experienceYears) || 3));
+
+  if (name.length < 2) {
+    throw new BookingError('Indique o nome do barbeiro.', 400, 'INVALID_BARBER_NAME');
+  }
+
+  const avatarInitials = computeInitials(name);
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('barbers')
+      .insert({
+        barbershop_id: session.barbershopId,
+        name,
+        phone,
+        specialty,
+        photo_url: photoUrl,
+        experience_years: experienceYears,
+        avatar_initials: avatarInitials,
+        active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new BookingError('Erro ao adicionar barbeiro na base de dados.', 500, 'DB_ERROR');
+    }
+
+    return {
+      barber: {
+        id: data.id,
+        barbershopId: data.barbershop_id,
+        name: data.name,
+        phone: data.phone ?? phone,
+        specialty: data.specialty ?? specialty,
+        photoUrl: data.photo_url ?? null,
+        experienceYears: data.experience_years ?? experienceYears,
+        avatarInitials: data.avatar_initials ?? avatarInitials,
+        active: data.active ?? true,
+      },
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const newBarber: DemoBarberRecord = {
+    id: crypto.randomUUID(),
+    barbershopId: session.barbershopId,
+    name,
+    phone,
+    specialty,
+    photoUrl,
+    experienceYears,
+    avatarInitials,
+    active: true,
+  };
+
+  return {
+    barber: newBarber,
+    demoPartial: {
+      barbers: [...snapshot.barbers, newBarber],
+    },
+  };
+}
+
+export async function updateBarber(
+  session: AuthSession,
+  barberId: string,
+  input: Partial<BarberUpsertInput>
+): Promise<{ barber: DemoBarberRecord; demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) {
+      const trimmed = input.name.trim();
+      if (trimmed.length < 2) {
+        throw new BookingError('Nome do barbeiro inválido.', 400, 'INVALID_BARBER_NAME');
+      }
+      patch.name = trimmed;
+      patch.avatar_initials = computeInitials(trimmed);
+    }
+    if (input.phone !== undefined) patch.phone = normalizeAngolaPhone(input.phone);
+    if (input.specialty !== undefined) patch.specialty = input.specialty.trim();
+    if (input.photoUrl !== undefined) patch.photo_url = input.photoUrl?.trim() || null;
+    if (input.experienceYears !== undefined) {
+      patch.experience_years = Math.max(1, Math.min(40, Number(input.experienceYears) || 3));
+    }
+    if (input.active !== undefined) patch.active = Boolean(input.active);
+
+    const { data, error } = await supabase
+      .from('barbers')
+      .update(patch)
+      .eq('id', barberId)
+      .eq('barbershop_id', session.barbershopId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new BookingError('Não foi possível actualizar o barbeiro.', 500, 'DB_ERROR');
+    }
+
+    return {
+      barber: {
+        id: data.id,
+        barbershopId: data.barbershop_id,
+        name: data.name,
+        phone: data.phone ?? '+244 923 000 000',
+        specialty: data.specialty ?? '',
+        photoUrl: data.photo_url ?? null,
+        experienceYears: data.experience_years ?? 3,
+        avatarInitials: data.avatar_initials ?? computeInitials(data.name),
+        active: data.active ?? true,
+      },
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const index = snapshot.barbers.findIndex((b) => b.id === barberId);
+  if (index === -1) {
+    throw new BookingError('Barbeiro não encontrado.', 404, 'BARBER_NOT_FOUND');
+  }
+
+  const current = snapshot.barbers[index];
+  const nextName = input.name !== undefined ? input.name.trim() : current.name;
+  if (nextName.length < 2) {
+    throw new BookingError('Nome do barbeiro inválido.', 400, 'INVALID_BARBER_NAME');
+  }
+
+  const updated: DemoBarberRecord = {
+    ...current,
+    name: nextName,
+    avatarInitials: computeInitials(nextName),
+    phone: input.phone !== undefined ? normalizeAngolaPhone(input.phone) : current.phone,
+    specialty: input.specialty !== undefined ? input.specialty.trim() : current.specialty,
+    photoUrl: input.photoUrl !== undefined ? input.photoUrl?.trim() || null : current.photoUrl,
+    experienceYears:
+      input.experienceYears !== undefined
+        ? Math.max(1, Math.min(40, Number(input.experienceYears) || 3))
+        : current.experienceYears,
+    active: input.active !== undefined ? Boolean(input.active) : current.active,
+  };
+
+  const nextBarbers = [...snapshot.barbers];
+  nextBarbers[index] = updated;
+
+  return {
+    barber: updated,
+    demoPartial: { barbers: nextBarbers },
+  };
+}
+
+export async function listServices(session: AuthSession): Promise<BarberService[]> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const { data } = await supabase
+      .from('services')
+      .select('*')
+      .eq('barbershop_id', session.barbershopId)
+      .eq('active', true)
+      .order('sort_order', { ascending: true });
+
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      barbershopId: row.barbershop_id,
+      name: row.name,
+      description: row.description ?? '',
+      priceKz: row.price_kz,
+      durationMinutes: row.duration_minutes ?? 30,
+      sortOrder: row.sort_order ?? 0,
+      active: row.active ?? true,
+    }));
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  return snapshot.services.filter((s) => s.active !== false);
+}
+
+export interface ServiceUpsertInput {
+  name: string;
+  description?: string;
+  priceKz: number;
+  durationMinutes: number;
+}
+
+export async function createService(
+  session: AuthSession,
+  input: ServiceUpsertInput
+): Promise<{ service: BarberService; demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const name = input.name?.trim() ?? '';
+  const description = input.description?.trim() ?? '';
+  const priceKz = Math.round(Number(input.priceKz));
+  const durationMinutes = Math.round(Number(input.durationMinutes) || 30);
+
+  if (name.length < 2) {
+    throw new BookingError('Indique o nome do serviço.', 400, 'INVALID_SERVICE_NAME');
+  }
+  if (!Number.isFinite(priceKz) || priceKz < 100) {
+    throw new BookingError('Indique um preço válido em Kwanzas (Kz).', 400, 'INVALID_PRICE');
+  }
+  if (!Number.isFinite(durationMinutes) || durationMinutes < 15 || durationMinutes > 180) {
+    throw new BookingError('Duração inválida (entre 15 e 180 minutos).', 400, 'INVALID_DURATION');
+  }
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('services')
+      .insert({
+        barbershop_id: session.barbershopId,
+        name,
+        description,
+        price_kz: priceKz,
+        duration_minutes: durationMinutes,
+        sort_order: 10,
+        active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new BookingError('Erro ao criar serviço na base de dados.', 500, 'DB_ERROR');
+    }
+
+    return {
+      service: {
+        id: data.id,
+        barbershopId: data.barbershop_id,
+        name: data.name,
+        description: data.description ?? '',
+        priceKz: data.price_kz,
+        durationMinutes: data.duration_minutes ?? 30,
+        sortOrder: data.sort_order ?? 10,
+        active: data.active ?? true,
+      },
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const newService: BarberService = {
+    id: crypto.randomUUID(),
+    barbershopId: session.barbershopId,
+    name,
+    description,
+    priceKz,
+    durationMinutes,
+    sortOrder: snapshot.services.length + 1,
+    active: true,
+  };
+
+  return {
+    service: newService,
+    demoPartial: { services: [...snapshot.services, newService] },
+  };
+}
+
+export async function updateService(
+  session: AuthSession,
+  serviceId: string,
+  input: Partial<ServiceUpsertInput>
+): Promise<{ service: BarberService; demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) {
+      if (input.name.trim().length < 2) {
+        throw new BookingError('Nome do serviço inválido.', 400, 'INVALID_SERVICE_NAME');
+      }
+      patch.name = input.name.trim();
+    }
+    if (input.description !== undefined) patch.description = input.description.trim();
+    if (input.priceKz !== undefined) {
+      const priceKz = Math.round(Number(input.priceKz));
+      if (!Number.isFinite(priceKz) || priceKz < 100) {
+        throw new BookingError('Preço inválido em Kz.', 400, 'INVALID_PRICE');
+      }
+      patch.price_kz = priceKz;
+    }
+    if (input.durationMinutes !== undefined) {
+      const duration = Math.round(Number(input.durationMinutes));
+      if (!Number.isFinite(duration) || duration < 15 || duration > 180) {
+        throw new BookingError('Duração inválida.', 400, 'INVALID_DURATION');
+      }
+      patch.duration_minutes = duration;
+    }
+
+    const { data, error } = await supabase
+      .from('services')
+      .update(patch)
+      .eq('id', serviceId)
+      .eq('barbershop_id', session.barbershopId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new BookingError('Não foi possível actualizar o serviço.', 500, 'DB_ERROR');
+    }
+
+    return {
+      service: {
+        id: data.id,
+        barbershopId: data.barbershop_id,
+        name: data.name,
+        description: data.description ?? '',
+        priceKz: data.price_kz,
+        durationMinutes: data.duration_minutes ?? 30,
+        sortOrder: data.sort_order ?? 0,
+        active: data.active ?? true,
+      },
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const index = snapshot.services.findIndex((s) => s.id === serviceId);
+  if (index === -1) {
+    throw new BookingError('Serviço não encontrado.', 404, 'SERVICE_NOT_FOUND');
+  }
+
+  const current = snapshot.services[index];
+  const updated: BarberService = {
+    ...current,
+    name: input.name !== undefined ? input.name.trim() : current.name,
+    description: input.description !== undefined ? input.description.trim() : current.description,
+    priceKz: input.priceKz !== undefined ? Math.round(Number(input.priceKz)) : current.priceKz,
+    durationMinutes:
+      input.durationMinutes !== undefined
+        ? Math.round(Number(input.durationMinutes))
+        : current.durationMinutes,
+  };
+
+  if (updated.name.length < 2) {
+    throw new BookingError('Nome do serviço inválido.', 400, 'INVALID_SERVICE_NAME');
+  }
+  if (!Number.isFinite(updated.priceKz) || updated.priceKz < 100) {
+    throw new BookingError('Preço inválido em Kz.', 400, 'INVALID_PRICE');
+  }
+
+  const nextServices = [...snapshot.services];
+  nextServices[index] = updated;
+
+  return {
+    service: updated,
+    demoPartial: { services: nextServices },
+  };
+}
+
+export async function deleteService(
+  session: AuthSession,
+  serviceId: string
+): Promise<{ demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    // Soft-delete (active = false) para não violar chaves estrangeiras de marcações anteriores
+    const { error } = await supabase
+      .from('services')
+      .update({ active: false })
+      .eq('id', serviceId)
+      .eq('barbershop_id', session.barbershopId);
+
+    if (error) {
+      throw new BookingError('Não foi possível remover o serviço.', 500, 'DB_ERROR');
+    }
+    return {};
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const nextServices = snapshot.services.filter((s) => s.id !== serviceId);
+  return { demoPartial: { services: nextServices } };
+}
+
+export async function getBarberAgendaData(
+  session: AuthSession,
+  dateInput?: string
+): Promise<BarberAgendaData> {
+  if (!session.barberId) {
+    throw new BookingError('Conta de barbeiro sem barbeiro associado.', 400, 'MISSING_BARBER');
+  }
+
+  const today = getLuandaNow().date;
+  const targetDate = dateInput && isValidIsoDate(dateInput) ? dateInput : today;
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const [{ data: barberRow }, { data: apptsRows }, { data: blocksRows }, { data: servicesRows }] =
+      await Promise.all([
+        supabase
+          .from('barbers')
+          .select('id, name, specialty')
+          .eq('id', session.barberId)
+          .maybeSingle(),
+        supabase
+          .from('appointments')
+          .select('*')
+          .eq('barber_id', session.barberId)
+          .eq('appointment_date', targetDate)
+          .order('appointment_time', { ascending: true }),
+        supabase
+          .from('barber_blocks')
+          .select('*')
+          .eq('barber_id', session.barberId)
+          .eq('block_date', targetDate)
+          .order('block_time', { ascending: true }),
+        supabase.from('services').select('id, name').eq('barbershop_id', session.barbershopId),
+      ]);
+
+    const serviceMap = new Map<string, string>();
+    (servicesRows ?? []).forEach((s) => serviceMap.set(s.id, s.name));
+
+    const appointments: AppointmentRecord[] = (apptsRows ?? []).map((row) => ({
+      id: row.id,
+      referenceCode: row.reference_code,
+      barbershopSlug: session.barbershopSlug,
+      barbershopName: session.barbershopName,
+      serviceId: row.service_id,
+      serviceName: serviceMap.get(row.service_id) ?? 'Serviço',
+      priceKz: row.price_kz,
+      barberId: row.barber_id,
+      barberName: barberRow?.name ?? session.barberName ?? 'Barbeiro',
+      date: row.appointment_date,
+      time: row.appointment_time,
+      customerName: row.customer_name,
+      customerPhone: row.customer_phone,
+      status: row.status as AppointmentStatus,
+      notes: row.notes ?? undefined,
+      createdAt: row.created_at,
+      completedAt: row.completed_at ?? null,
+      mode: 'supabase',
+    }));
+
+    const blocks: BarberBlock[] = (blocksRows ?? []).map((row) => ({
+      id: row.id,
+      barbershopId: row.barbershop_id,
+      barberId: row.barber_id,
+      date: row.block_date,
+      time: row.block_time,
+      reason: row.reason as BlockReason,
+      notes: row.notes ?? undefined,
+      createdAt: row.created_at,
+    }));
+
+    const completed = appointments.filter((a) => a.status === 'concluida');
+    const pending = appointments.filter(
+      (a) => a.status === 'pendente' || a.status === 'confirmada'
+    );
+
+    return {
+      date: targetDate,
+      barber: {
+        id: session.barberId,
+        name: barberRow?.name ?? session.barberName ?? session.fullName,
+        specialty: barberRow?.specialty ?? 'Barbeiro Profissional',
+      },
+      appointments,
+      blocks,
+      revenueTodayKz: completed.reduce((sum, a) => sum + a.priceKz, 0),
+      completedToday: completed.length,
+      pendingToday: pending.length,
+      mode: 'supabase',
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const barberInfo = snapshot.barbers.find((b) => b.id === session.barberId);
+  const appointments = snapshot.appointments
+    .filter((a) => a.barberId === session.barberId && a.date === targetDate)
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  const blocks = snapshot.blocks
+    .filter((b) => b.barberId === session.barberId && b.date === targetDate)
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  const completed = appointments.filter((a) => a.status === 'concluida');
+  const pending = appointments.filter(
+    (a) => a.status === 'pendente' || a.status === 'confirmada'
+  );
+
+  return {
+    date: targetDate,
+    barber: {
+      id: session.barberId,
+      name: barberInfo?.name ?? session.barberName ?? session.fullName,
+      specialty: barberInfo?.specialty ?? 'Barbeiro Profissional',
+    },
+    appointments,
+    blocks,
+    revenueTodayKz: completed.reduce((sum, a) => sum + a.priceKz, 0),
+    completedToday: completed.length,
+    pendingToday: pending.length,
+    mode: 'demo',
+  };
+}
+
+export async function createBarberBlocks(
+  session: AuthSession,
+  input: { date: string; times: string[]; reason: BlockReason; notes?: string }
+): Promise<{ blocks: BarberBlock[]; demoPartial?: Partial<DemoStoreSnapshot> }> {
+  if (!session.barberId) {
+    throw new BookingError('Conta sem barbeiro associado.', 400, 'MISSING_BARBER');
+  }
+
+  if (!isValidIsoDate(input.date)) {
+    throw new BookingError('Data inválida para bloqueio.', 400, 'INVALID_DATE');
+  }
+
+  if (input.reason !== 'almoco' && input.reason !== 'folga') {
+    throw new BookingError('Motivo inválido. Escolha Almoço ou Folga.', 400, 'INVALID_REASON');
+  }
+
+  const validTimes = Array.from(new Set(input.times)).filter((time) => isValidTimeSlot(time));
+  if (validTimes.length === 0) {
+    throw new BookingError(
+      'Seleccione pelo menos um horário válido entre 08:00 e 19:30.',
+      400,
+      'INVALID_TIME'
+    );
+  }
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const rowsToInsert = validTimes.map((time) => ({
+      barbershop_id: session.barbershopId,
+      barber_id: session.barberId!,
+      block_date: input.date,
+      block_time: time,
+      reason: input.reason,
+      notes: input.notes?.trim() || null,
+    }));
+
+    const { data, error } = await supabase
+      .from('barber_blocks')
+      .upsert(rowsToInsert, { onConflict: 'barber_id,block_date,block_time' })
+      .select('*');
+
+    if (error || !data) {
+      throw new BookingError('Não foi possível bloquear os horários seleccionados.', 500, 'DB_ERROR');
+    }
+
+    return {
+      blocks: data.map((row) => ({
+        id: row.id,
+        barbershopId: row.barbershop_id,
+        barberId: row.barber_id,
+        date: row.block_date,
+        time: row.block_time,
+        reason: row.reason as BlockReason,
+        notes: row.notes ?? undefined,
+        createdAt: row.created_at,
+      })),
+    };
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const created: BarberBlock[] = [];
+  const nextBlocks = [...snapshot.blocks];
+
+  for (const time of validTimes) {
+    const existingIndex = nextBlocks.findIndex(
+      (b) => b.barberId === session.barberId && b.date === input.date && b.time === time
+    );
+
+    const blockRecord: BarberBlock = {
+      id: existingIndex >= 0 ? nextBlocks[existingIndex].id : crypto.randomUUID(),
+      barbershopId: session.barbershopId,
+      barberId: session.barberId,
+      date: input.date,
+      time,
+      reason: input.reason,
+      notes: input.notes?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (existingIndex >= 0) {
+      nextBlocks[existingIndex] = blockRecord;
+    } else {
+      nextBlocks.push(blockRecord);
+    }
+    created.push(blockRecord);
+  }
+
+  return {
+    blocks: created,
+    demoPartial: { blocks: nextBlocks },
+  };
+}
+
+export async function deleteBarberBlock(
+  session: AuthSession,
+  blockId: string
+): Promise<{ demoPartial?: Partial<DemoStoreSnapshot> }> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    let query = supabase.from('barber_blocks').delete().eq('id', blockId);
+    if (session.role === 'barbeiro' && session.barberId) {
+      query = query.eq('barber_id', session.barberId);
+    } else {
+      query = query.eq('barbershop_id', session.barbershopId);
+    }
+
+    const { error } = await query;
+    if (error) {
+      throw new BookingError('Não foi possível desbloquear o horário.', 500, 'DB_ERROR');
+    }
+    return {};
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const nextBlocks = snapshot.blocks.filter((b) => {
+    if (b.id !== blockId) return true;
+    if (session.role === 'barbeiro' && b.barberId !== session.barberId) return true;
+    return false;
+  });
+
+  return { demoPartial: { blocks: nextBlocks } };
+}

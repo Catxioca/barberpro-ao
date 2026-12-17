@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { BookingError, createAppointment, getBookedSlots } from '@/lib/booking-repository';
+import { persistDemoCookies } from '@/lib/demo-state';
 import type { CreateAppointmentInput } from '@/types/booking';
 
 export const runtime = 'edge';
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Partial<CreateAppointmentInput>;
 
-    const appointment = await createAppointment({
+    const result = await createAppointment({
       barbershopSlug: body.barbershopSlug ?? '',
       serviceId: body.serviceId ?? '',
       barberId: body.barberId ?? '',
@@ -44,7 +45,11 @@ export async function POST(request: Request) {
       notes: body.notes,
     });
 
-    return NextResponse.json({ appointment }, { status: 201 });
+    const response = NextResponse.json({ appointment: result.appointment }, { status: 201 });
+    if (result.demoAppointments) {
+      persistDemoCookies(response, { appointments: result.demoAppointments });
+    }
+    return response;
   } catch (error) {
     if (error instanceof BookingError) {
       return NextResponse.json(

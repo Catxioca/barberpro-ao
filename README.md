@@ -25,6 +25,35 @@ Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Por
 
 ---
 
+## ✨ O que está incluído na Fase 2 (Dashboard do Dono + Gestão)
+
+- **Autenticação e Permissões (`/login`):**
+  - Login com email e palavra-passe integrado com **Supabase Auth** (+ contas de demonstração quando sem credenciais Supabase).
+  - 2 perfis de acesso protegidos por Middleware Edge e verificação de sessão:
+    - **DONO** → redireccionado para `/dashboard` (acesso a `/dashboard`, `/barbeiros`, `/servicos`).
+    - **BARBEIRO** → redireccionado para `/minha-agenda`.
+- **Dashboard do Dono (`/dashboard`):**
+  - 4 cards no topo: **Faturação Hoje**, **Cortes Hoje**, **Marcações Pendentes** e **Clientes Totais**.
+  - Lista de marcações do dia com filtros por **barbeiro** e por **status**, e acções **Confirmar / Concluir / Cancelar**.
+  - Ao clicar **Concluir**, o valor entra automaticamente no **caixa do dia** (`cash_entries`).
+- **Gestão de Barbeiros (`/barbeiros`):**
+  - Listagem com foto, nome, telefone, especialidade e faturação **Hoje** e **Este Mês** em Kz.
+  - Adicionar, editar e desactivar/reactivar barbeiros.
+- **Gestão de Serviços (`/servicos`):**
+  - Adicionar, editar (preço em Kz e duração) e remover serviços, actualizando automaticamente a página pública `/barbearia/[nome]`.
+- **Minha Agenda do Barbeiro (`/minha-agenda`):**
+  - Lista apenas as marcações do barbeiro autenticado ordenadas por hora, com botões **Confirmar / Cancelar / Concluir**.
+  - Bloqueio de horários (**Almoço / Folga**) que passam imediatamente a aparecer como **Ocupado** na página pública `/barbearia/[nome]`.
+
+### Contas de Demonstração (sem Supabase configurado)
+
+| Perfil | Email | Palavra-passe | Destino |
+| --- | --- | --- | --- |
+| **DONO** | `dono@barberpro.ao` | `barberpro123` | `/dashboard` |
+| **BARBEIRO** | `mateus@barberpro.ao` | `barberpro123` | `/minha-agenda` |
+
+---
+
 ## 🛠️ Tecnologias
 
 - **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
@@ -127,7 +156,12 @@ Abra no navegador:
    - Cria o índice único `idx_unique_active_barber_slot` que impede duas marcações activas no mesmo horário para o mesmo barbeiro.
    - Configura as políticas de **Row Level Security (RLS)**.
    - Insere a barbearia de exemplo `elite-luanda` com os 4 serviços em Kz e 3 barbeiros.
-4. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
+4. De seguida, execute [`supabase/migrations/002_fase2.sql`](./supabase/migrations/002_fase2.sql).
+   - Adiciona colunas `phone`, `photo_url` e `email` em `barbers`, e expande os estados de `appointments`.
+   - Cria `user_profiles` (permissões `dono` e `barbeiro`), `cash_entries` (caixa automático ao concluir marcação) e `barber_blocks` (bloqueios de Almoço/Folga).
+   - Configura o trigger automático de caixa e as políticas RLS da Fase 2.
+5. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
+6. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
 
 ---
 

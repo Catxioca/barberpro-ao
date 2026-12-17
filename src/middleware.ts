@@ -1,0 +1,50 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { decodeSessionToken, getHomeRouteForRole, SESSION_COOKIE_NAME } from '@/lib/auth';
+
+const OWNER_ROUTES = ['/dashboard', '/barbeiros', '/servicos'];
+const BARBER_ROUTES = ['/minha-agenda'];
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const session = await decodeSessionToken(token);
+
+  const isOwnerRoute = OWNER_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
+  const isBarberRoute = BARBER_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
+
+  if (isOwnerRoute || isBarberRoute) {
+    if (!session) {
+      const loginUrl = new URL('/login', request.url);
+      loginUrl.searchParams.set('next', pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+
+    if (isOwnerRoute && session.role !== 'dono') {
+      return NextResponse.redirect(new URL('/minha-agenda', request.url));
+    }
+
+    if (isBarberRoute && session.role !== 'barbeiro') {
+      return NextResponse.redirect(new URL('/dashboard', request.url));
+    }
+  }
+
+  if (pathname === '/login' && session) {
+    return NextResponse.redirect(new URL(getHomeRouteForRole(session.role), request.url));
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: [
+    '/login',
+    '/dashboard/:path*',
+    '/barbeiros/:path*',
+    '/servicos/:path*',
+    '/minha-agenda/:path*',
+  ],
+};
