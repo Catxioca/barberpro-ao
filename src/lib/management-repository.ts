@@ -122,6 +122,12 @@ export async function getOwnerDashboardData(
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
       paymentMethod: row.payment_method ? normalizePaymentMethod(row.payment_method) : null,
+      paymentStatus:
+        row.payment_status === 'pago' || row.payment_status === 'pendente'
+          ? row.payment_status
+          : 'pago_no_local',
+      paymentChannel: row.payment_channel === 'online' ? 'online' : 'local',
+      paymentReference: row.payment_reference ?? null,
       notes: row.notes ?? undefined,
       createdAt: row.created_at,
       completedAt: row.completed_at ?? null,
@@ -154,6 +160,8 @@ export async function getOwnerDashboardData(
       customerName: row.customer_name,
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
+      paymentStatus: 'pago_no_local',
+      paymentChannel: 'local',
       createdAt: row.created_at,
       mode: 'supabase',
     }));
@@ -351,6 +359,12 @@ export async function updateAppointmentStatus(
         paymentMethod: updated.payment_method
           ? normalizePaymentMethod(updated.payment_method)
           : chosenPaymentMethod ?? null,
+        paymentStatus:
+          updated.payment_status === 'pago' || updated.payment_status === 'pendente'
+            ? updated.payment_status
+            : 'pago_no_local',
+        paymentChannel: updated.payment_channel === 'online' ? 'online' : 'local',
+        paymentReference: updated.payment_reference ?? null,
         notes: updated.notes ?? undefined,
         createdAt: updated.created_at,
         completedAt: updated.completed_at ?? null,
@@ -912,6 +926,12 @@ export async function getBarberAgendaData(
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
       paymentMethod: row.payment_method ? normalizePaymentMethod(row.payment_method) : null,
+      paymentStatus:
+        row.payment_status === 'pago' || row.payment_status === 'pendente'
+          ? row.payment_status
+          : 'pago_no_local',
+      paymentChannel: row.payment_channel === 'online' ? 'online' : 'local',
+      paymentReference: row.payment_reference ?? null,
       notes: row.notes ?? undefined,
       createdAt: row.created_at,
       completedAt: row.completed_at ?? null,

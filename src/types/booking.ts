@@ -4,6 +4,10 @@ export type AppointmentStatus = 'pendente' | 'confirmada' | 'concluida' | 'cance
 
 export type PaymentMethod = 'dinheiro' | 'multicaixa_express' | 'tpa';
 
+export type PaymentStatus = 'pendente' | 'pago' | 'pago_no_local';
+
+export type PaymentChannel = 'online' | 'local';
+
 export interface Barbershop {
   id: string;
   slug: string;
@@ -57,6 +61,9 @@ export interface CreateAppointmentInput {
   customerName: string;
   customerPhone: string;
   notes?: string;
+  paymentChoice?: 'local' | 'multicaixa_express';
+  paymentReference?: string;
+  paymentApprovedOnline?: boolean;
 }
 
 export interface AppointmentRecord {
@@ -75,6 +82,9 @@ export interface AppointmentRecord {
   customerPhone: string;
   status: AppointmentStatus;
   paymentMethod?: PaymentMethod | null;
+  paymentStatus: PaymentStatus;
+  paymentChannel: PaymentChannel;
+  paymentReference?: string | null;
   notes?: string;
   createdAt: string;
   completedAt?: string | null;

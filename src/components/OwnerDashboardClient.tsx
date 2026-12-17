@@ -371,6 +371,11 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
                       >
                         {badge.label}
                       </span>
+                      {appt.paymentStatus === 'pago' && (
+                        <span className="inline-flex rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                          Pago Online
+                        </span>
+                      )}
                       {appt.status === 'concluida' && appt.paymentMethod && (
                         <span className="inline-flex rounded-full border border-gold-500/30 bg-gold-500/10 px-2 py-0.5 text-[10px] font-semibold text-gold-300">
                           {PAYMENT_LABELS[appt.paymentMethod]}

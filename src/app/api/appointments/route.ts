@@ -43,6 +43,9 @@ export async function POST(request: Request) {
       customerName: body.customerName ?? '',
       customerPhone: body.customerPhone ?? '',
       notes: body.notes,
+      paymentChoice: body.paymentChoice,
+      paymentReference: body.paymentReference,
+      paymentApprovedOnline: body.paymentApprovedOnline,
     });
 
     const response = NextResponse.json({ appointment: result.appointment }, { status: 201 });

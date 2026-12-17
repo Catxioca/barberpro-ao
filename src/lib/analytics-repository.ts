@@ -1,7 +1,13 @@
 import { readDemoSnapshot } from './demo-state';
 import { formatDatePtAo, formatKz, getLuandaNow, isValidIsoDate } from './format';
 import { getAuthenticatedSupabaseClient } from './supabase';
-import type { AppointmentRecord, AppointmentStatus, PaymentMethod } from '@/types/booking';
+import type {
+  AppointmentRecord,
+  AppointmentStatus,
+  PaymentChannel,
+  PaymentMethod,
+  PaymentStatus,
+} from '@/types/booking';
 import type {
   AuthSession,
   CashByBarber,
@@ -11,6 +17,8 @@ import type {
   ClientsListData,
   ClientSummary,
   DailyRevenuePoint,
+  ReminderItem,
+  RemindersData,
   ReportsData,
   TopBarberReport,
   TopServiceReport,
@@ -163,6 +171,11 @@ async function fetchAllAppointmentsAndLookups(session: AuthSession): Promise<{
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
       paymentMethod: row.payment_method ? normalizePaymentMethod(row.payment_method) : null,
+      paymentStatus: (row.payment_status === 'pago' || row.payment_status === 'pendente'
+        ? row.payment_status
+        : 'pago_no_local') as PaymentStatus,
+      paymentChannel: (row.payment_channel === 'online' ? 'online' : 'local') as PaymentChannel,
+      paymentReference: row.payment_reference ?? null,
       notes: row.notes ?? undefined,
       createdAt: row.created_at,
       completedAt: row.completed_at ?? null,
@@ -187,6 +200,10 @@ async function fetchAllAppointmentsAndLookups(session: AuthSession): Promise<{
         description: row.description,
         amountKz: row.amount_kz ?? 0,
         paymentMethod: normalizePaymentMethod(row.payment_method ?? linked?.paymentMethod),
+        paymentChannel:
+          row.payment_channel === 'online' || linked?.paymentChannel === 'online'
+            ? 'online'
+            : 'local',
         entryDate: row.entry_date,
         entryTime: linked?.time,
         createdAt: row.created_at,
@@ -261,6 +278,10 @@ export async function getCashClosingData(
     .sort((a, b) => (b.entryTime ?? b.createdAt).localeCompare(a.entryTime ?? a.createdAt));
 
   const totalRevenueKz = dayPayments.reduce((sum, p) => sum + p.amountKz, 0);
+  const onlinePayments = dayPayments.filter((p) => p.paymentChannel === 'online');
+  const localPayments = dayPayments.filter((p) => p.paymentChannel !== 'online');
+  const onlineRevenueKz = onlinePayments.reduce((sum, p) => sum + p.amountKz, 0);
+  const localRevenueKz = localPayments.reduce((sum, p) => sum + p.amountKz, 0);
 
   const methods: PaymentMethod[] = ['dinheiro', 'multicaixa_express', 'tpa'];
   const byPaymentMethod: CashByPaymentMethod[] = methods.map((method) => {
@@ -314,6 +335,10 @@ export async function getCashClosingData(
     date: targetDate,
     totalRevenueKz,
     totalPayments: dayPayments.length,
+    onlineRevenueKz,
+    onlinePaymentsCount: onlinePayments.length,
+    localRevenueKz,
+    localPaymentsCount: localPayments.length,
     byPaymentMethod,
     byBarber,
     payments: dayPayments,
@@ -463,6 +488,54 @@ export async function getReportsData(session: AuthSession): Promise<ReportsData>
       byBarber: cashToday.byBarber,
     },
     whatsappReportText,
+    mode: session.mode,
+  };
+}
+
+export async function getTomorrowRemindersData(
+  session: AuthSession,
+  dateInput?: string
+): Promise<RemindersData> {
+  const today = getLuandaNow().date;
+  const tomorrow = shiftIsoDate(today, 1);
+  const targetDate = dateInput && isValidIsoDate(dateInput) ? dateInput : tomorrow;
+
+  const { appointments } = await fetchAllAppointmentsAndLookups(session);
+
+  const matching = appointments
+    .filter((appt) => appt.date === targetDate && appt.status !== 'cancelada')
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  const reminders: ReminderItem[] = matching.map((appt) => {
+    const cleanDigits = appt.customerPhone.replace(/\D/g, '');
+    const waPhone = cleanDigits.startsWith('244') ? cleanDigits : `244${cleanDigits}`;
+    const firstName = appt.customerName.trim().split(/\s+/)[0] || appt.customerName;
+    const whatsappMessage = `Olá ${firstName}, lembra que tens marcação amanhã às ${appt.time} na ${session.barbershopName} para ${appt.serviceName} com ${appt.barberName}. Responde SIM para confirmar.`;
+    const whatsappUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(whatsappMessage)}`;
+
+    return {
+      appointmentId: appt.id,
+      referenceCode: appt.referenceCode,
+      customerName: appt.customerName,
+      customerPhone: appt.customerPhone,
+      serviceName: appt.serviceName,
+      barberName: appt.barberName,
+      barbershopName: session.barbershopName,
+      priceKz: appt.priceKz,
+      date: appt.date,
+      time: appt.time,
+      status: appt.status,
+      paymentStatus: appt.paymentStatus ?? 'pago_no_local',
+      paymentChannel: appt.paymentChannel ?? 'local',
+      whatsappMessage,
+      whatsappUrl,
+    };
+  });
+
+  return {
+    date: targetDate,
+    barbershopName: session.barbershopName,
+    reminders,
     mode: session.mode,
   };
 }

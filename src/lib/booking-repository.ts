@@ -288,6 +288,12 @@ export async function createAppointment(
 
   const normalizedPhone = normalizeAngolaPhone(rawPhone);
   const referenceCode = generateReferenceCode();
+  const isPaidOnline =
+    input.paymentChoice === 'multicaixa_express' && input.paymentApprovedOnline === true;
+  const paymentStatus = isPaidOnline ? 'pago' : 'pago_no_local';
+  const paymentChannel = isPaidOnline ? 'online' : 'local';
+  const paymentMethod = isPaidOnline ? 'multicaixa_express' : null;
+  const paymentReference = isPaidOnline ? input.paymentReference ?? null : null;
   const supabase = getSupabaseClient();
 
   if (supabase && profile.mode === 'supabase') {
@@ -334,28 +340,36 @@ export async function createAppointment(
       );
     }
 
-    let initialStatus: 'pendente' | 'confirmada' = 'pendente';
+    let initialStatus: 'pendente' | 'confirmada' = isPaidOnline ? 'confirmada' : 'pendente';
+    const fullInsertPayload: Record<string, unknown> = {
+      reference_code: referenceCode,
+      barbershop_id: profile.barbershop.id,
+      service_id: selectedService.id,
+      barber_id: selectedBarber.id,
+      customer_name: customerName,
+      customer_phone: normalizedPhone,
+      appointment_date: input.date,
+      appointment_time: input.time,
+      price_kz: selectedService.priceKz,
+      status: initialStatus,
+      payment_method: paymentMethod,
+      payment_status: paymentStatus,
+      payment_channel: paymentChannel,
+      payment_reference: paymentReference,
+      notes: notes ?? null,
+    };
+
     let insertResult = await supabase
       .from('appointments')
-      .insert({
-        reference_code: referenceCode,
-        barbershop_id: profile.barbershop.id,
-        service_id: selectedService.id,
-        barber_id: selectedBarber.id,
-        customer_name: customerName,
-        customer_phone: normalizedPhone,
-        appointment_date: input.date,
-        appointment_time: input.time,
-        price_kz: selectedService.priceKz,
-        status: initialStatus,
-        notes: notes ?? null,
-      })
+      .insert(fullInsertPayload)
       .select('id, reference_code, created_at')
       .single();
 
-    // Compatibilidade com bases de dados que só executaram 001_initial_schema.sql
-    if (insertResult.error && insertResult.error.code === '23514') {
-      initialStatus = 'confirmada';
+    // Compatibilidade com bases de dados sem 003/004 ou 002 aplicadas
+    if (insertResult.error && (insertResult.error.code === '42703' || insertResult.error.code === '23514')) {
+      if (insertResult.error.code === '23514') {
+        initialStatus = 'confirmada';
+      }
       insertResult = await supabase
         .from('appointments')
         .insert({
@@ -402,6 +416,10 @@ export async function createAppointment(
         customerName,
         customerPhone: normalizedPhone,
         status: initialStatus,
+        paymentMethod,
+        paymentStatus,
+        paymentChannel,
+        paymentReference,
         notes,
         createdAt: insertResult.data.created_at,
         mode: 'supabase',
@@ -457,7 +475,11 @@ export async function createAppointment(
     time: input.time,
     customerName,
     customerPhone: normalizedPhone,
-    status: 'pendente',
+    status: isPaidOnline ? 'confirmada' : 'pendente',
+    paymentMethod,
+    paymentStatus,
+    paymentChannel,
+    paymentReference,
     notes,
     createdAt: new Date().toISOString(),
     mode: 'demo',

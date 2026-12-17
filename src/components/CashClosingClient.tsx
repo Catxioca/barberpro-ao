@@ -5,10 +5,12 @@ import {
   Banknote,
   CalendarDays,
   CreditCard,
+  Globe,
   Receipt,
   RefreshCw,
   Scissors,
   Smartphone,
+  Store,
   Wallet,
 } from 'lucide-react';
 import { formatDatePtAo, formatKz } from '@/lib/format';
@@ -118,6 +120,16 @@ export function CashClosingClient({ initialData }: CashClosingClientProps) {
           <p className="mt-1 text-xs text-white/55">
             {data.totalPayments} {data.totalPayments === 1 ? 'pagamento' : 'pagamentos'} registados
           </p>
+          <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5 text-[11px]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-300">
+              <Globe className="h-3 w-3" />
+              Online: {formatKz(data.onlineRevenueKz)}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 font-semibold text-white/75">
+              <Store className="h-3 w-3" />
+              Local: {formatKz(data.localRevenueKz)}
+            </span>
+          </div>
         </div>
 
         {data.byPaymentMethod.map((item) => {
@@ -229,7 +241,26 @@ export function CashClosingClient({ initialData }: CashClosingClientProps) {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 sm:justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                        payment.paymentChannel === 'online'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : 'border-white/15 bg-white/[0.05] text-white/75'
+                      }`}
+                    >
+                      {payment.paymentChannel === 'online' ? (
+                        <>
+                          <Globe className="h-3 w-3" />
+                          <span>Online</span>
+                        </>
+                      ) : (
+                        <>
+                          <Store className="h-3 w-3" />
+                          <span>No Local</span>
+                        </>
+                      )}
+                    </span>
                     <span
                       className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${meta.badgeClass}`}
                     >

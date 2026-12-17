@@ -7,7 +7,9 @@ import type {
   AppointmentStatus,
   Barber,
   BarberService,
+  PaymentChannel,
   PaymentMethod,
+  PaymentStatus,
 } from '@/types/booking';
 import type { BarberBlock, CashEntry } from '@/types/management';
 
@@ -40,6 +42,9 @@ interface DemoAppointmentDelta {
     {
       status: AppointmentStatus;
       paymentMethod?: PaymentMethod | null;
+      paymentStatus?: PaymentStatus;
+      paymentChannel?: PaymentChannel;
+      paymentReference?: string | null;
       completedAt?: string | null;
     }
   >;
@@ -78,6 +83,7 @@ function getDefaultDemoServices(barbershopId: string): BarberService[] {
 
 function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
   const today = getLuandaNow().date;
+  const tomorrow = shiftIsoDate(today, 1);
   const nowIso = new Date().toISOString();
 
   const makeAppt = (
@@ -90,7 +96,10 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
     customerName: string,
     customerPhone: string,
     status: AppointmentStatus,
-    paymentMethod: PaymentMethod | null = null
+    paymentMethod: PaymentMethod | null = null,
+    paymentStatus: PaymentStatus = 'pago_no_local',
+    paymentChannel: PaymentChannel = 'local',
+    paymentReference: string | null = null
   ): AppointmentRecord => {
     const svc = DEFAULT_SERVICES[serviceIndex];
     const brb = DEFAULT_BARBERS[barberIndex];
@@ -110,6 +119,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       customerPhone,
       status,
       paymentMethod,
+      paymentStatus,
+      paymentChannel,
+      paymentReference,
       createdAt: nowIso,
       completedAt: status === 'concluida' ? nowIso : null,
       mode: 'demo',
@@ -128,7 +140,10 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Paulo Mendes',
       '+244 923 111 222',
       'concluida',
-      'multicaixa_express'
+      'multicaixa_express',
+      'pago',
+      'online',
+      'MCX-TEST-LU0101'
     ),
     makeAppt(
       'demo-appt-2',
@@ -140,7 +155,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Daniel Baptista',
       '+244 924 333 444',
       'confirmada',
-      null
+      null,
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-appt-3',
@@ -152,7 +169,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Ricardo Tavares',
       '+244 925 555 666',
       'pendente',
-      null
+      null,
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-appt-4',
@@ -164,7 +183,54 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Fábio Kiala',
       '+244 926 777 888',
       'pendente',
-      null
+      null,
+      'pago_no_local',
+      'local'
+    ),
+
+    // Marcações de AMANHÃ (para Lembretes WhatsApp /lembretes)
+    makeAppt(
+      'demo-tmrw-1',
+      'BP-LU0201',
+      tomorrow,
+      '09:30',
+      1,
+      0,
+      'Nelson Gaspar',
+      '+244 923 901 111',
+      'confirmada',
+      'multicaixa_express',
+      'pago',
+      'online',
+      'MCX-TEST-LU0201'
+    ),
+    makeAppt(
+      'demo-tmrw-2',
+      'BP-LU0202',
+      tomorrow,
+      '11:00',
+      0,
+      1,
+      'Bruno Tchissola',
+      '+244 924 902 222',
+      'pendente',
+      null,
+      'pago_no_local',
+      'local'
+    ),
+    makeAppt(
+      'demo-tmrw-3',
+      'BP-LU0203',
+      tomorrow,
+      '15:30',
+      3,
+      2,
+      'Adilson Costa',
+      '+244 925 903 333',
+      'confirmada',
+      null,
+      'pago_no_local',
+      'local'
     ),
 
     // Histórico recente (últimos 7-30 dias)
@@ -178,7 +244,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Paulo Mendes',
       '+244 923 111 222',
       'concluida',
-      'dinheiro'
+      'dinheiro',
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-hist-2',
@@ -190,7 +258,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Wilson António',
       '+244 927 201 301',
       'concluida',
-      'tpa'
+      'tpa',
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-hist-3',
@@ -202,7 +272,10 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Daniel Baptista',
       '+244 924 333 444',
       'concluida',
-      'multicaixa_express'
+      'multicaixa_express',
+      'pago',
+      'online',
+      'MCX-TEST-LU0093'
     ),
     makeAppt(
       'demo-hist-4',
@@ -214,7 +287,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Wilson António',
       '+244 927 201 301',
       'concluida',
-      'dinheiro'
+      'dinheiro',
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-hist-5',
@@ -226,7 +301,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Ricardo Tavares',
       '+244 925 555 666',
       'concluida',
-      'tpa'
+      'tpa',
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-hist-6',
@@ -238,7 +315,10 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Paulo Mendes',
       '+244 923 111 222',
       'concluida',
-      'multicaixa_express'
+      'multicaixa_express',
+      'pago',
+      'online',
+      'MCX-TEST-LU0096'
     ),
     makeAppt(
       'demo-hist-7',
@@ -250,7 +330,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Fábio Kiala',
       '+244 926 777 888',
       'concluida',
-      'dinheiro'
+      'dinheiro',
+      'pago_no_local',
+      'local'
     ),
 
     // 3 clientes sumidos (> 21 dias sem cortar)
@@ -264,7 +346,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Kelson Mateus',
       '+244 923 810 101',
       'concluida',
-      'dinheiro'
+      'dinheiro',
+      'pago_no_local',
+      'local'
     ),
     makeAppt(
       'demo-inactive-2',
@@ -276,7 +360,10 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Mauro Fonseca',
       '+244 924 820 202',
       'concluida',
-      'multicaixa_express'
+      'multicaixa_express',
+      'pago',
+      'online',
+      'MCX-TEST-LU0052'
     ),
     makeAppt(
       'demo-inactive-3',
@@ -288,7 +375,9 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
       'Dário Sebastião',
       '+244 925 830 303',
       'concluida',
-      'tpa'
+      'tpa',
+      'pago_no_local',
+      'local'
     ),
   ];
 }
@@ -298,7 +387,13 @@ function buildCashFromAppointments(
   appointments: AppointmentRecord[]
 ): CashEntry[] {
   return appointments
-    .filter((appt) => appt.status === 'concluida')
+    .filter(
+      (appt) =>
+        appt.status === 'concluida' ||
+        (appt.paymentStatus === 'pago' &&
+          appt.paymentChannel === 'online' &&
+          appt.status !== 'cancelada')
+    )
     .map((appt) => ({
       id: `cash-${appt.id}`,
       barbershopId,
@@ -310,6 +405,7 @@ function buildCashFromAppointments(
       description: `${appt.serviceName} — ${appt.customerName}`,
       amountKz: appt.priceKz,
       paymentMethod: appt.paymentMethod ?? 'dinheiro',
+      paymentChannel: appt.paymentChannel ?? 'local',
       entryDate: appt.date,
       entryTime: appt.time,
       createdAt: appt.completedAt ?? appt.createdAt,
@@ -358,6 +454,9 @@ function applyDeltaToAppointments(
       ...item,
       status: patch.status,
       paymentMethod: patch.paymentMethod ?? item.paymentMethod ?? null,
+      paymentStatus: patch.paymentStatus ?? item.paymentStatus,
+      paymentChannel: patch.paymentChannel ?? item.paymentChannel,
+      paymentReference: patch.paymentReference ?? item.paymentReference ?? null,
       completedAt: patch.completedAt ?? item.completedAt ?? null,
     };
   });
@@ -370,6 +469,9 @@ function applyDeltaToAppointments(
           ...added,
           status: patch.status,
           paymentMethod: patch.paymentMethod ?? added.paymentMethod ?? null,
+          paymentStatus: patch.paymentStatus ?? added.paymentStatus,
+          paymentChannel: patch.paymentChannel ?? added.paymentChannel,
+          paymentReference: patch.paymentReference ?? added.paymentReference ?? null,
           completedAt: patch.completedAt ?? added.completedAt ?? null,
         }
       : added;
@@ -396,11 +498,16 @@ function computeDeltaFromAppointments(
       added.push(item);
     } else if (
       original.status !== item.status ||
-      original.paymentMethod !== item.paymentMethod
+      original.paymentMethod !== item.paymentMethod ||
+      original.paymentStatus !== item.paymentStatus ||
+      original.paymentChannel !== item.paymentChannel
     ) {
       updates[item.id] = {
         status: item.status,
         paymentMethod: item.paymentMethod ?? null,
+        paymentStatus: item.paymentStatus,
+        paymentChannel: item.paymentChannel,
+        paymentReference: item.paymentReference ?? null,
         completedAt: item.completedAt ?? null,
       };
     }
