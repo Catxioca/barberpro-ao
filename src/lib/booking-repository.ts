@@ -1,4 +1,5 @@
 import { BUSINESS_HOURS, DEFAULT_BARBERS, DEFAULT_SERVICES } from './constants';
+import { readDemoSnapshot } from './demo-state';
 import {
   formatSlugToBarbershopName,
   generateReferenceCode,
@@ -31,21 +32,10 @@ export class BookingError extends Error {
   }
 }
 
-interface GlobalDemoStore {
-  __barberproDemoAppointments?: AppointmentRecord[];
-}
-
-function getDemoStore(): AppointmentRecord[] {
-  const g = globalThis as unknown as GlobalDemoStore;
-  if (!g.__barberproDemoAppointments) {
-    g.__barberproDemoAppointments = [];
-  }
-  return g.__barberproDemoAppointments;
-}
-
 function buildFallbackProfile(rawSlug: string): BarbershopProfile {
   const slug = normalizeSlug(rawSlug);
   const barbershopId = `demo-${slug}`;
+  const snapshot = readDemoSnapshot(barbershopId, slug);
 
   const barbershop: Barbershop = {
     id: barbershopId,
@@ -59,15 +49,19 @@ function buildFallbackProfile(rawSlug: string): BarbershopProfile {
     slotIntervalMinutes: BUSINESS_HOURS.slotIntervalMinutes,
   };
 
-  const services: BarberService[] = DEFAULT_SERVICES.map((service) => ({
-    ...service,
-    barbershopId,
-  }));
+  const services: BarberService[] = snapshot.services
+    .filter((service) => service.active !== false)
+    .map((service) => ({
+      ...service,
+      barbershopId,
+    }));
 
-  const barbers: Barber[] = DEFAULT_BARBERS.map((barber) => ({
-    ...barber,
-    barbershopId,
-  }));
+  const barbers: Barber[] = snapshot.barbers
+    .filter((barber) => barber.active !== false)
+    .map((barber) => ({
+      ...barber,
+      barbershopId,
+    }));
 
   return {
     barbershop,
@@ -122,8 +116,9 @@ export async function getBarbershopProfile(rawSlug: string): Promise<BarbershopP
             priceKz: row.price_kz,
             durationMinutes: row.duration_minutes ?? 30,
             sortOrder: row.sort_order ?? 0,
+            active: row.active ?? true,
           }))
-        : DEFAULT_SERVICES.map((s) => ({ ...s, barbershopId: shop.id }));
+        : DEFAULT_SERVICES.map((s) => ({ ...s, barbershopId: shop.id, active: true }));
 
     const barbers: Barber[] =
       barbersRows && barbersRows.length > 0
@@ -134,8 +129,12 @@ export async function getBarbershopProfile(rawSlug: string): Promise<BarbershopP
             specialty: row.specialty ?? 'Barbeiro Profissional',
             experienceYears: row.experience_years ?? 3,
             avatarInitials: row.avatar_initials ?? row.name.slice(0, 2).toUpperCase(),
+            phone: row.phone ?? '+244 923 000 000',
+            photoUrl: row.photo_url ?? null,
+            email: row.email ?? null,
+            active: row.active ?? true,
           }))
-        : DEFAULT_BARBERS.map((b) => ({ ...b, barbershopId: shop.id }));
+        : DEFAULT_BARBERS.map((b) => ({ ...b, barbershopId: shop.id, active: true }));
 
     return {
       barbershop: {
@@ -166,51 +165,79 @@ export async function getBookedSlots(
   const slug = normalizeSlug(rawSlug);
 
   if (!barberId || !isValidIsoDate(date)) {
-    throw new BookingError('Barbeiro ou data inválidos para consulta de horários.', 400, 'INVALID_QUERY');
+    throw new BookingError(
+      'Barbeiro ou data inválidos para consulta de horários.',
+      400,
+      'INVALID_QUERY'
+    );
   }
 
   const profile = await getBarbershopProfile(slug);
   const supabase = getSupabaseClient();
 
   if (supabase && profile.mode === 'supabase') {
-    const { data, error } = await supabase
-      .from('appointments')
-      .select('appointment_time')
-      .eq('barber_id', barberId)
-      .eq('appointment_date', date)
-      .neq('status', 'cancelada');
+    const [{ data: apptsData, error: apptsError }, { data: blocksData }] = await Promise.all([
+      supabase
+        .from('appointments')
+        .select('appointment_time')
+        .eq('barber_id', barberId)
+        .eq('appointment_date', date)
+        .neq('status', 'cancelada'),
+      supabase
+        .from('barber_blocks')
+        .select('block_time')
+        .eq('barber_id', barberId)
+        .eq('block_date', date),
+    ]);
 
-    if (!error && data) {
+    if (!apptsError && apptsData) {
+      const merged = new Set<string>();
+      apptsData.forEach((row) => merged.add(row.appointment_time));
+      (blocksData ?? []).forEach((row) => merged.add(row.block_time));
+
       return {
         barbershopSlug: slug,
         barberId,
         date,
-        bookedSlots: data.map((row) => row.appointment_time),
+        bookedSlots: Array.from(merged),
         mode: 'supabase',
       };
     }
   }
 
-  const bookedSlots = getDemoStore()
+  const snapshot = readDemoSnapshot(profile.barbershop.id, slug);
+  const merged = new Set<string>();
+
+  snapshot.appointments
     .filter(
       (item) =>
-        item.barbershopSlug === slug &&
         item.barberId === barberId &&
         item.date === date &&
         item.status !== 'cancelada'
     )
-    .map((item) => item.time);
+    .forEach((item) => merged.add(item.time));
+
+  snapshot.blocks
+    .filter((block) => block.barberId === barberId && block.date === date)
+    .forEach((block) => merged.add(block.time));
 
   return {
     barbershopSlug: slug,
     barberId,
     date,
-    bookedSlots,
+    bookedSlots: Array.from(merged),
     mode: 'demo',
   };
 }
 
-export async function createAppointment(input: CreateAppointmentInput): Promise<AppointmentRecord> {
+export interface CreateAppointmentResult {
+  appointment: AppointmentRecord;
+  demoAppointments?: AppointmentRecord[];
+}
+
+export async function createAppointment(
+  input: CreateAppointmentInput
+): Promise<CreateAppointmentResult> {
   const slug = normalizeSlug(input.barbershopSlug);
   const customerName = input.customerName?.trim() ?? '';
   const rawPhone = input.customerPhone?.trim() ?? '';
@@ -264,17 +291,30 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
   const supabase = getSupabaseClient();
 
   if (supabase && profile.mode === 'supabase') {
-    const { data: existing, error: checkError } = await supabase
-      .from('appointments')
-      .select('id')
-      .eq('barber_id', selectedBarber.id)
-      .eq('appointment_date', input.date)
-      .eq('appointment_time', input.time)
-      .neq('status', 'cancelada')
-      .maybeSingle();
+    const [{ data: existing, error: checkError }, { data: existingBlock }] = await Promise.all([
+      supabase
+        .from('appointments')
+        .select('id')
+        .eq('barber_id', selectedBarber.id)
+        .eq('appointment_date', input.date)
+        .eq('appointment_time', input.time)
+        .neq('status', 'cancelada')
+        .maybeSingle(),
+      supabase
+        .from('barber_blocks')
+        .select('id, reason')
+        .eq('barber_id', selectedBarber.id)
+        .eq('block_date', input.date)
+        .eq('block_time', input.time)
+        .maybeSingle(),
+    ]);
 
     if (checkError) {
-      throw new BookingError('Não foi possível verificar a disponibilidade do horário.', 500, 'DB_ERROR');
+      throw new BookingError(
+        'Não foi possível verificar a disponibilidade do horário.',
+        500,
+        'DB_ERROR'
+      );
     }
 
     if (existing) {
@@ -285,7 +325,17 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
       );
     }
 
-    const { data: inserted, error: insertError } = await supabase
+    if (existingBlock) {
+      const reasonLabel = existingBlock.reason === 'almoco' ? 'almoço' : 'folga';
+      throw new BookingError(
+        `O horário ${input.time} está indisponível (${reasonLabel}) para ${selectedBarber.name}. Escolha outra hora.`,
+        409,
+        'SLOT_BLOCKED'
+      );
+    }
+
+    let initialStatus: 'pendente' | 'confirmada' = 'pendente';
+    let insertResult = await supabase
       .from('appointments')
       .insert({
         reference_code: referenceCode,
@@ -297,14 +347,36 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
         appointment_date: input.date,
         appointment_time: input.time,
         price_kz: selectedService.priceKz,
-        status: 'confirmada',
+        status: initialStatus,
         notes: notes ?? null,
       })
       .select('id, reference_code, created_at')
       .single();
 
-    if (insertError) {
-      if (insertError.code === '23505') {
+    // Compatibilidade com bases de dados que só executaram 001_initial_schema.sql
+    if (insertResult.error && insertResult.error.code === '23514') {
+      initialStatus = 'confirmada';
+      insertResult = await supabase
+        .from('appointments')
+        .insert({
+          reference_code: referenceCode,
+          barbershop_id: profile.barbershop.id,
+          service_id: selectedService.id,
+          barber_id: selectedBarber.id,
+          customer_name: customerName,
+          customer_phone: normalizedPhone,
+          appointment_date: input.date,
+          appointment_time: input.time,
+          price_kz: selectedService.priceKz,
+          status: initialStatus,
+          notes: notes ?? null,
+        })
+        .select('id, reference_code, created_at')
+        .single();
+    }
+
+    if (insertResult.error || !insertResult.data) {
+      if (insertResult.error?.code === '23505') {
         throw new BookingError(
           `O horário ${input.time} já foi reservado para ${selectedBarber.name}. Escolha outra hora ou outro barbeiro.`,
           409,
@@ -315,31 +387,32 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
     }
 
     return {
-      id: inserted.id,
-      referenceCode: inserted.reference_code,
-      barbershopSlug: slug,
-      barbershopName: profile.barbershop.name,
-      serviceId: selectedService.id,
-      serviceName: selectedService.name,
-      priceKz: selectedService.priceKz,
-      barberId: selectedBarber.id,
-      barberName: selectedBarber.name,
-      date: input.date,
-      time: input.time,
-      customerName,
-      customerPhone: normalizedPhone,
-      status: 'confirmada',
-      notes,
-      createdAt: inserted.created_at,
-      mode: 'supabase',
+      appointment: {
+        id: insertResult.data.id,
+        referenceCode: insertResult.data.reference_code,
+        barbershopSlug: slug,
+        barbershopName: profile.barbershop.name,
+        serviceId: selectedService.id,
+        serviceName: selectedService.name,
+        priceKz: selectedService.priceKz,
+        barberId: selectedBarber.id,
+        barberName: selectedBarber.name,
+        date: input.date,
+        time: input.time,
+        customerName,
+        customerPhone: normalizedPhone,
+        status: initialStatus,
+        notes,
+        createdAt: insertResult.data.created_at,
+        mode: 'supabase',
+      },
     };
   }
 
-  // Modo demonstração: mantém validação estrita contra marcação duplicada no mesmo barbeiro/horário
-  const store = getDemoStore();
-  const conflict = store.some(
+  // Modo demonstração: valida marcações duplicadas E bloqueios (Almoço/Folga)
+  const snapshot = readDemoSnapshot(profile.barbershop.id, slug);
+  const conflict = snapshot.appointments.some(
     (item) =>
-      item.barbershopSlug === slug &&
       item.barberId === selectedBarber.id &&
       item.date === input.date &&
       item.time === input.time &&
@@ -351,6 +424,22 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
       `O horário ${input.time} já está reservado para ${selectedBarber.name}. Escolha outra hora ou outro barbeiro.`,
       409,
       'SLOT_CONFLICT'
+    );
+  }
+
+  const blockConflict = snapshot.blocks.find(
+    (block) =>
+      block.barberId === selectedBarber.id &&
+      block.date === input.date &&
+      block.time === input.time
+  );
+
+  if (blockConflict) {
+    const reasonLabel = blockConflict.reason === 'almoco' ? 'almoço' : 'folga';
+    throw new BookingError(
+      `O horário ${input.time} está bloqueado (${reasonLabel}) para ${selectedBarber.name}. Escolha outra hora.`,
+      409,
+      'SLOT_BLOCKED'
     );
   }
 
@@ -368,12 +457,15 @@ export async function createAppointment(input: CreateAppointmentInput): Promise<
     time: input.time,
     customerName,
     customerPhone: normalizedPhone,
-    status: 'confirmada',
+    status: 'pendente',
     notes,
     createdAt: new Date().toISOString(),
     mode: 'demo',
   };
 
-  store.push(record);
-  return record;
+  const nextAppointments = [...snapshot.appointments, record];
+  return {
+    appointment: record,
+    demoAppointments: nextAppointments,
+  };
 }

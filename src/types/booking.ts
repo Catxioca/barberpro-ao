@@ -1,5 +1,7 @@
 export type StorageMode = 'supabase' | 'demo';
 
+export type AppointmentStatus = 'pendente' | 'confirmada' | 'concluida' | 'cancelada';
+
 export interface Barbershop {
   id: string;
   slug: string;
@@ -20,6 +22,7 @@ export interface BarberService {
   priceKz: number;
   durationMinutes: number;
   sortOrder: number;
+  active?: boolean;
   tag?: string;
 }
 
@@ -30,6 +33,10 @@ export interface Barber {
   specialty: string;
   experienceYears: number;
   avatarInitials: string;
+  phone?: string;
+  photoUrl?: string | null;
+  email?: string | null;
+  active?: boolean;
 }
 
 export interface BarbershopProfile {
@@ -64,9 +71,10 @@ export interface AppointmentRecord {
   time: string;
   customerName: string;
   customerPhone: string;
-  status: 'confirmada' | 'concluida' | 'cancelada';
+  status: AppointmentStatus;
   notes?: string;
   createdAt: string;
+  completedAt?: string | null;
   mode: StorageMode;
 }
 

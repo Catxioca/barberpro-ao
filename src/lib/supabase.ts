@@ -33,3 +33,29 @@ export function getSupabaseClient(): SupabaseClient | null {
 
   return cachedClient;
 }
+
+export function getAuthenticatedSupabaseClient(accessToken?: string): SupabaseClient | null {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  if (!accessToken) {
+    return getSupabaseClient();
+  }
+
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      global: {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    }
+  );
+}
