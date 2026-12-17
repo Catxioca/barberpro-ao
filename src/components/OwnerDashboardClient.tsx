@@ -1,7 +1,10 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import Link from 'next/link';
 import {
+  AlertTriangle,
+  ArrowRight,
   Banknote,
   CalendarDays,
   Check,
@@ -13,8 +16,9 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { CompletePaymentModal } from '@/components/CompletePaymentModal';
 import { formatDatePtAo, formatKz } from '@/lib/format';
-import type { AppointmentStatus } from '@/types/booking';
+import type { AppointmentRecord, AppointmentStatus, PaymentMethod } from '@/types/booking';
 import type { DashboardData } from '@/types/management';
 
 interface OwnerDashboardClientProps {
@@ -40,6 +44,12 @@ const STATUS_BADGES: Record<AppointmentStatus, { label: string; className: strin
   },
 };
 
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  dinheiro: 'Dinheiro',
+  multicaixa_express: 'Multicaixa Express',
+  tpa: 'TPA',
+};
+
 export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [selectedDate, setSelectedDate] = useState<string>(initialData.date);
@@ -47,6 +57,9 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [loading, setLoading] = useState<boolean>(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [completingAppointment, setCompletingAppointment] = useState<AppointmentRecord | null>(
+    null
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
@@ -68,14 +81,18 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
     []
   );
 
-  async function handleStatusChange(appointmentId: string, nextStatus: AppointmentStatus) {
+  async function handleStatusChange(
+    appointmentId: string,
+    nextStatus: AppointmentStatus,
+    paymentMethod?: PaymentMethod
+  ) {
     setUpdatingId(appointmentId);
     setToast(null);
     try {
       const response = await fetch(`/api/admin/appointments/${appointmentId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({ status: nextStatus, paymentMethod }),
       });
 
       const payload = await response.json();
@@ -84,9 +101,12 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
         return;
       }
 
-      if (nextStatus === 'concluida' && payload.cashAddedKz > 0) {
+      if (nextStatus === 'concluida') {
+        const methodText = paymentMethod ? ` (${PAYMENT_LABELS[paymentMethod]})` : '';
         setToast(
-          `Marcação concluída! +${formatKz(payload.cashAddedKz)} registados automaticamente no caixa do dia.`
+          payload.cashAddedKz > 0
+            ? `Marcação concluída! +${formatKz(payload.cashAddedKz)}${methodText} registados no caixa do dia.`
+            : 'Marcação marcada como concluída.'
         );
       } else if (nextStatus === 'confirmada') {
         setToast('Marcação confirmada com sucesso.');
@@ -94,11 +114,14 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
         setToast('Marcação cancelada. O horário ficou novamente disponível.');
       }
 
+      setCompletingAppointment(null);
       await loadDashboard(selectedDate, barberFilter, statusFilter);
     } finally {
       setUpdatingId(null);
     }
   }
+
+  const inactiveCount = data.metrics.inactiveClientsCount;
 
   return (
     <div className="space-y-6">
@@ -142,6 +165,35 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
         </div>
       </div>
 
+      {/* Aviso de Clientes Sumidos (> 3 semanas sem cortar) */}
+      {inactiveCount > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-300">
+              <AlertTriangle className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-amber-200">
+                {inactiveCount === 1
+                  ? '1 cliente não corta há mais de 3 semanas'
+                  : `${inactiveCount} clientes não cortam há mais de 3 semanas`}
+              </p>
+              <p className="mt-0.5 text-xs text-amber-100/75">
+                Recupere estes clientes enviando uma mensagem rápida no WhatsApp.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/clientes?filtro=sumidos"
+            className="gold-button inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-obsidian-950 transition"
+          >
+            <span>Ver lista de clientes</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      )}
+
       {/* Notificação de Caixa / Acção */}
       {toast && (
         <div
@@ -161,7 +213,10 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
 
       {/* 4 KPI Cards no topo */}
       <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-gold-500/40 bg-obsidian-900 p-4 shadow-gold sm:p-5">
+        <Link
+          href="/caixa"
+          className="rounded-2xl border border-gold-500/40 bg-obsidian-900 p-4 shadow-gold transition hover:border-gold-400 sm:p-5"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-white/60">Faturação Hoje</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gold-500/15 text-gold-400">
@@ -171,8 +226,8 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
           <p className="mt-3 text-xl font-bold text-gold-400 sm:text-2xl">
             {formatKz(data.metrics.revenueTodayKz)}
           </p>
-          <p className="mt-1 text-[11px] text-white/45">Caixa automático de hoje</p>
-        </div>
+          <p className="mt-1 text-[11px] text-white/45">Abrir fecho de caixa →</p>
+        </Link>
 
         <div className="rounded-2xl border border-white/10 bg-obsidian-900 p-4 sm:p-5">
           <div className="flex items-center justify-between">
@@ -203,7 +258,10 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
           <p className="mt-1 text-[11px] text-white/45">A aguardar conclusão</p>
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-obsidian-900 p-4 sm:p-5">
+        <Link
+          href="/clientes"
+          className="rounded-2xl border border-white/10 bg-obsidian-900 p-4 transition hover:border-gold-500/35 sm:p-5"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-white/60">Clientes Totais</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-gold-400">
@@ -213,8 +271,8 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
           <p className="mt-3 text-xl font-bold text-white sm:text-2xl">
             {data.metrics.totalClients}
           </p>
-          <p className="mt-1 text-[11px] text-white/45">Clientes únicos registados</p>
-        </div>
+          <p className="mt-1 text-[11px] text-white/45">Ver histórico de clientes →</p>
+        </Link>
       </section>
 
       {/* Filtros por Barbeiro e por Status */}
@@ -307,12 +365,17 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
                       <p className="text-xs font-semibold text-white">{appt.barberName}</p>
                     </div>
 
-                    <div className="flex items-center lg:justify-end">
+                    <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
                       <span
                         className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold ${badge.className}`}
                       >
                         {badge.label}
                       </span>
+                      {appt.status === 'concluida' && appt.paymentMethod && (
+                        <span className="inline-flex rounded-full border border-gold-500/30 bg-gold-500/10 px-2 py-0.5 text-[10px] font-semibold text-gold-300">
+                          {PAYMENT_LABELS[appt.paymentMethod]}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -336,7 +399,7 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
                     <button
                       type="button"
                       disabled={isBusy || appt.status === 'concluida' || appt.status === 'cancelada'}
-                      onClick={() => handleStatusChange(appt.id, 'concluida')}
+                      onClick={() => setCompletingAppointment(appt)}
                       className="gold-button inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-obsidian-950 transition disabled:cursor-not-allowed disabled:opacity-35 lg:flex-none"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -359,6 +422,13 @@ export function OwnerDashboardClient({ initialData }: OwnerDashboardClientProps)
           </div>
         )}
       </section>
+
+      <CompletePaymentModal
+        appointment={completingAppointment}
+        submitting={Boolean(completingAppointment && updatingId === completingAppointment.id)}
+        onClose={() => setCompletingAppointment(null)}
+        onConfirm={(appt, method) => handleStatusChange(appt.id, 'concluida', method)}
+      />
     </div>
   );
 }

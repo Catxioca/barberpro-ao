@@ -1,7 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { decodeSessionToken, getHomeRouteForRole, SESSION_COOKIE_NAME } from '@/lib/auth';
 
-const OWNER_ROUTES = ['/dashboard', '/barbeiros', '/servicos'];
+const OWNER_ROUTES = [
+  '/dashboard',
+  '/barbeiros',
+  '/servicos',
+  '/clientes',
+  '/caixa',
+  '/relatorios',
+];
 const BARBER_ROUTES = ['/minha-agenda'];
 
 export async function middleware(request: NextRequest) {
@@ -45,6 +52,9 @@ export const config = {
     '/dashboard/:path*',
     '/barbeiros/:path*',
     '/servicos/:path*',
+    '/clientes/:path*',
+    '/caixa/:path*',
+    '/relatorios/:path*',
     '/minha-agenda/:path*',
   ],
 };

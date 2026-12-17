@@ -1,3 +1,7 @@
+import {
+  buildClientsFromAppointments,
+  normalizePaymentMethod,
+} from './analytics-repository';
 import { BookingError } from './booking-repository';
 import {
   readDemoSnapshot,
@@ -11,14 +15,18 @@ import {
   normalizeAngolaPhone,
 } from './format';
 import { getAuthenticatedSupabaseClient } from './supabase';
-import type { AppointmentRecord, AppointmentStatus, BarberService } from '@/types/booking';
+import type {
+  AppointmentRecord,
+  AppointmentStatus,
+  BarberService,
+  PaymentMethod,
+} from '@/types/booking';
 import type {
   AuthSession,
   BarberAgendaData,
   BarberBlock,
   BarberWithRevenue,
   BlockReason,
-  CashEntry,
   DashboardData,
 } from '@/types/management';
 
@@ -61,9 +69,8 @@ export async function getOwnerDashboardData(
         .order('appointment_time', { ascending: true }),
       supabase
         .from('appointments')
-        .select('customer_phone')
-        .eq('barbershop_id', session.barbershopId)
-        .neq('status', 'cancelada'),
+        .select('customer_name, customer_phone, appointment_date, appointment_time, status, price_kz, id, reference_code, service_id, barber_id, created_at')
+        .eq('barbershop_id', session.barbershopId),
       supabase
         .from('cash_entries')
         .select('amount_kz, appointment_id')
@@ -114,6 +121,7 @@ export async function getOwnerDashboardData(
       customerName: row.customer_name,
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
+      paymentMethod: row.payment_method ? normalizePaymentMethod(row.payment_method) : null,
       notes: row.notes ?? undefined,
       createdAt: row.created_at,
       completedAt: row.completed_at ?? null,
@@ -131,9 +139,27 @@ export async function getOwnerDashboardData(
       (a) => a.status === 'pendente' || a.status === 'confirmada'
     ).length;
 
-    const uniqueCustomers = new Set(
-      (allCustomerRows ?? []).map((r) => (r.customer_phone ?? '').replace(/\D/g, '')).filter(Boolean)
-    );
+    const allHistoricalAppointments: AppointmentRecord[] = (allCustomerRows ?? []).map((row) => ({
+      id: row.id,
+      referenceCode: row.reference_code,
+      barbershopSlug: session.barbershopSlug,
+      barbershopName: session.barbershopName,
+      serviceId: row.service_id,
+      serviceName: serviceMap.get(row.service_id) ?? 'Serviço',
+      priceKz: row.price_kz ?? 0,
+      barberId: row.barber_id,
+      barberName: barberMap.get(row.barber_id) ?? 'Barbeiro',
+      date: row.appointment_date,
+      time: row.appointment_time,
+      customerName: row.customer_name,
+      customerPhone: row.customer_phone,
+      status: row.status as AppointmentStatus,
+      createdAt: row.created_at,
+      mode: 'supabase',
+    }));
+
+    const clientsSummary = buildClientsFromAppointments(allHistoricalAppointments, today);
+    const inactiveClientsCount = clientsSummary.filter((c) => c.isInactive).length;
 
     const filteredAppointments = allDayAppointments.filter((item) => {
       if (barberFilter && barberFilter !== 'todos' && item.barberId !== barberFilter) return false;
@@ -148,7 +174,8 @@ export async function getOwnerDashboardData(
         cutsToday,
         totalAppointmentsToday: allDayAppointments.filter((a) => a.status !== 'cancelada').length,
         pendingCount,
-        totalClients: uniqueCustomers.size,
+        totalClients: clientsSummary.length,
+        inactiveClientsCount,
       },
       appointments: filteredAppointments,
       barbers,
@@ -171,12 +198,8 @@ export async function getOwnerDashboardData(
     (a) => a.status === 'pendente' || a.status === 'confirmada'
   ).length;
 
-  const uniqueClients = new Set(
-    snapshot.appointments
-      .filter((a) => a.status !== 'cancelada')
-      .map((a) => a.customerPhone.replace(/\D/g, ''))
-      .filter(Boolean)
-  );
+  const clientsSummary = buildClientsFromAppointments(snapshot.appointments, today);
+  const inactiveClientsCount = clientsSummary.filter((c) => c.isInactive).length;
 
   const filteredAppointments = dayAppointments.filter((item) => {
     if (barberFilter && barberFilter !== 'todos' && item.barberId !== barberFilter) return false;
@@ -191,7 +214,8 @@ export async function getOwnerDashboardData(
       cutsToday,
       totalAppointmentsToday: dayAppointments.filter((a) => a.status !== 'cancelada').length,
       pendingCount,
-      totalClients: uniqueClients.size,
+      totalClients: clientsSummary.length,
+      inactiveClientsCount,
     },
     appointments: filteredAppointments,
     barbers: snapshot.barbers,
@@ -202,7 +226,8 @@ export async function getOwnerDashboardData(
 export async function updateAppointmentStatus(
   session: AuthSession,
   appointmentId: string,
-  nextStatus: AppointmentStatus
+  nextStatus: AppointmentStatus,
+  paymentMethodInput?: PaymentMethod
 ): Promise<{
   appointment: AppointmentRecord;
   cashAddedKz: number;
@@ -211,6 +236,22 @@ export async function updateAppointmentStatus(
   if (!['pendente', 'confirmada', 'concluida', 'cancelada'].includes(nextStatus)) {
     throw new BookingError('Estado de marcação inválido.', 400, 'INVALID_STATUS');
   }
+
+  if (
+    paymentMethodInput !== undefined &&
+    !['dinheiro', 'multicaixa_express', 'tpa'].includes(paymentMethodInput)
+  ) {
+    throw new BookingError(
+      'Forma de pagamento inválida. Escolha Dinheiro, Multicaixa Express ou TPA.',
+      400,
+      'INVALID_PAYMENT_METHOD'
+    );
+  }
+
+  const chosenPaymentMethod: PaymentMethod | undefined =
+    nextStatus === 'concluida'
+      ? normalizePaymentMethod(paymentMethodInput)
+      : undefined;
 
   const supabase =
     session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
@@ -234,15 +275,28 @@ export async function updateAppointmentStatus(
     const updatePayload: Record<string, unknown> = { status: nextStatus };
     if (nextStatus === 'concluida') {
       updatePayload.completed_at = new Date().toISOString();
+      updatePayload.payment_method = chosenPaymentMethod;
     }
 
-    const { data: updated, error: updateError } = await supabase
+    let updateResult = await supabase
       .from('appointments')
       .update(updatePayload)
       .eq('id', appointmentId)
       .select('*')
       .single();
 
+    // Compatibilidade se 003_fase3.sql ainda não foi executada no Supabase
+    if (updateResult.error && updateResult.error.code === '42703') {
+      delete updatePayload.payment_method;
+      updateResult = await supabase
+        .from('appointments')
+        .update(updatePayload)
+        .eq('id', appointmentId)
+        .select('*')
+        .single();
+    }
+
+    const { data: updated, error: updateError } = updateResult;
     if (updateError || !updated) {
       throw new BookingError('Não foi possível actualizar o estado da marcação.', 500, 'DB_UPDATE_ERROR');
     }
@@ -250,18 +304,32 @@ export async function updateAppointmentStatus(
     let cashAddedKz = 0;
     if (nextStatus === 'concluida' && existing.status !== 'concluida') {
       cashAddedKz = updated.price_kz;
-      // Trigger em 002_fase2.sql já insere em cash_entries; reforçamos com upsert idempotente
-      await supabase.from('cash_entries').upsert(
+      const cashInsert = await supabase.from('cash_entries').upsert(
         {
           barbershop_id: session.barbershopId,
           appointment_id: updated.id,
           barber_id: updated.barber_id,
           description: `Atendimento concluído — ${updated.customer_name}`,
           amount_kz: updated.price_kz,
+          payment_method: chosenPaymentMethod,
           entry_date: updated.appointment_date,
         },
         { onConflict: 'appointment_id', ignoreDuplicates: true }
       );
+
+      if (cashInsert.error && cashInsert.error.code === '42703') {
+        await supabase.from('cash_entries').upsert(
+          {
+            barbershop_id: session.barbershopId,
+            appointment_id: updated.id,
+            barber_id: updated.barber_id,
+            description: `Atendimento concluído — ${updated.customer_name}`,
+            amount_kz: updated.price_kz,
+            entry_date: updated.appointment_date,
+          },
+          { onConflict: 'appointment_id', ignoreDuplicates: true }
+        );
+      }
     }
 
     return {
@@ -280,6 +348,9 @@ export async function updateAppointmentStatus(
         customerName: updated.customer_name,
         customerPhone: updated.customer_phone,
         status: updated.status as AppointmentStatus,
+        paymentMethod: updated.payment_method
+          ? normalizePaymentMethod(updated.payment_method)
+          : chosenPaymentMethod ?? null,
         notes: updated.notes ?? undefined,
         createdAt: updated.created_at,
         completedAt: updated.completed_at ?? null,
@@ -301,42 +372,27 @@ export async function updateAppointmentStatus(
     throw new BookingError('Sem permissão para alterar marcações de outro barbeiro.', 403, 'FORBIDDEN');
   }
 
+  const wasCompleted = existing.status === 'concluida';
   const updated: AppointmentRecord = {
     ...existing,
     status: nextStatus,
+    paymentMethod:
+      nextStatus === 'concluida'
+        ? chosenPaymentMethod ?? existing.paymentMethod ?? 'dinheiro'
+        : existing.paymentMethod ?? null,
     completedAt: nextStatus === 'concluida' ? new Date().toISOString() : existing.completedAt,
   };
 
   const nextAppointments = [...snapshot.appointments];
   nextAppointments[index] = updated;
 
-  let nextCashEntries = snapshot.cashEntries;
-  let cashAddedKz = 0;
-
-  if (nextStatus === 'concluida') {
-    const alreadyInCash = snapshot.cashEntries.some((c) => c.appointmentId === updated.id);
-    if (!alreadyInCash) {
-      const entry: CashEntry = {
-        id: crypto.randomUUID(),
-        barbershopId: session.barbershopId,
-        appointmentId: updated.id,
-        barberId: updated.barberId,
-        description: `${updated.serviceName} — ${updated.customerName}`,
-        amountKz: updated.priceKz,
-        entryDate: updated.date,
-        createdAt: new Date().toISOString(),
-      };
-      nextCashEntries = [...snapshot.cashEntries, entry];
-      cashAddedKz = updated.priceKz;
-    }
-  }
+  const cashAddedKz = nextStatus === 'concluida' && !wasCompleted ? updated.priceKz : 0;
 
   return {
     appointment: updated,
     cashAddedKz,
     demoPartial: {
       appointments: nextAppointments,
-      cashEntries: nextCashEntries,
     },
   };
 }
@@ -855,6 +911,7 @@ export async function getBarberAgendaData(
       customerName: row.customer_name,
       customerPhone: row.customer_phone,
       status: row.status as AppointmentStatus,
+      paymentMethod: row.payment_method ? normalizePaymentMethod(row.payment_method) : null,
       notes: row.notes ?? undefined,
       createdAt: row.created_at,
       completedAt: row.completed_at ?? null,

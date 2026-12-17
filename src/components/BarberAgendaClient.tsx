@@ -14,8 +14,9 @@ import {
   Unlock,
   XCircle,
 } from 'lucide-react';
+import { CompletePaymentModal } from '@/components/CompletePaymentModal';
 import { formatDatePtAo, formatKz, generateTimeSlots } from '@/lib/format';
-import type { AppointmentStatus } from '@/types/booking';
+import type { AppointmentRecord, AppointmentStatus, PaymentMethod } from '@/types/booking';
 import type { BarberAgendaData, BlockReason } from '@/types/management';
 
 interface BarberAgendaClientProps {
@@ -46,6 +47,9 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
   const [selectedDate, setSelectedDate] = useState<string>(initialData.date);
   const [loading, setLoading] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [completingAppointment, setCompletingAppointment] = useState<AppointmentRecord | null>(
+    null
+  );
 
   const [blockReason, setBlockReason] = useState<BlockReason>('almoco');
   const [selectedBlockSlots, setSelectedBlockSlots] = useState<string[]>([]);
@@ -86,14 +90,18 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
     }
   }, []);
 
-  async function handleStatusChange(appointmentId: string, nextStatus: AppointmentStatus) {
+  async function handleStatusChange(
+    appointmentId: string,
+    nextStatus: AppointmentStatus,
+    paymentMethod?: PaymentMethod
+  ) {
     setUpdatingId(appointmentId);
     setToast(null);
     try {
       const response = await fetch(`/api/admin/appointments/${appointmentId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({ status: nextStatus, paymentMethod }),
       });
 
       const payload = await response.json();
@@ -103,9 +111,15 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
       }
 
       if (nextStatus === 'concluida') {
+        const methodLabels: Record<PaymentMethod, string> = {
+          dinheiro: 'Dinheiro',
+          multicaixa_express: 'Multicaixa Express',
+          tpa: 'TPA',
+        };
+        const methodText = paymentMethod ? ` (${methodLabels[paymentMethod]})` : '';
         setToast(
           payload.cashAddedKz > 0
-            ? `Corte concluído! +${formatKz(payload.cashAddedKz)} registados no caixa do dia.`
+            ? `Corte concluído! +${formatKz(payload.cashAddedKz)}${methodText} registados no caixa do dia.`
             : 'Marcação marcada como concluída.'
         );
       } else if (nextStatus === 'confirmada') {
@@ -114,6 +128,7 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
         setToast('Marcação cancelada. O horário ficou livre.');
       }
 
+      setCompletingAppointment(null);
       await loadAgenda(selectedDate);
     } finally {
       setUpdatingId(null);
@@ -336,7 +351,7 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
                     <button
                       type="button"
                       disabled={isBusy || appt.status === 'concluida' || appt.status === 'cancelada'}
-                      onClick={() => handleStatusChange(appt.id, 'concluida')}
+                      onClick={() => setCompletingAppointment(appt)}
                       className="gold-button inline-flex flex-1 items-center justify-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold text-obsidian-950 transition disabled:opacity-35 sm:flex-none"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
@@ -508,6 +523,13 @@ export function BarberAgendaClient({ initialData }: BarberAgendaClientProps) {
           </button>
         </div>
       </section>
+
+      <CompletePaymentModal
+        appointment={completingAppointment}
+        submitting={Boolean(completingAppointment && updatingId === completingAppointment.id)}
+        onClose={() => setCompletingAppointment(null)}
+        onConfirm={(appt, method) => handleStatusChange(appt.id, 'concluida', method)}
+      />
     </div>
   );
 }

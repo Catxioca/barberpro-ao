@@ -4,13 +4,16 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  BarChart3,
   CalendarClock,
+  Contact,
   ExternalLink,
   LayoutDashboard,
   LogOut,
   Scissors,
   Sparkles,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type { AuthSession } from '@/types/management';
 
@@ -28,6 +31,9 @@ export function PortalShell({ session, children }: PortalShellProps) {
     session.role === 'dono'
       ? [
           { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+          { href: '/caixa', label: 'Caixa', icon: Wallet },
+          { href: '/clientes', label: 'Clientes', icon: Contact },
+          { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
           { href: '/barbeiros', label: 'Barbeiros', icon: Users },
           { href: '/servicos', label: 'Serviços', icon: Sparkles },
         ]
@@ -44,7 +50,7 @@ export function PortalShell({ session, children }: PortalShellProps) {
   }
 
   return (
-    <div className="barber-grid-bg min-h-screen pb-20 sm:pb-10">
+    <div className="barber-grid-bg min-h-screen pb-24 md:pb-10">
       {/* Cabeçalho principal */}
       <header className="sticky top-0 z-30 border-b border-gold-500/20 bg-obsidian-950/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
@@ -65,20 +71,23 @@ export function PortalShell({ session, children }: PortalShellProps) {
             </Link>
 
             {/* Navegação Desktop */}
-            <nav className="ml-4 hidden items-center gap-1 md:flex" aria-label="Navegação principal">
+            <nav
+              className="ml-3 hidden items-center gap-1 lg:flex"
+              aria-label="Navegação principal"
+            >
               {navItems.map((item) => {
                 const active = pathname === item.href;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                       active
                         ? 'border border-gold-500/50 bg-gold-500/15 text-gold-300'
                         : 'border border-transparent text-white/65 hover:border-white/10 hover:text-white'
                     }`}
                   >
-                    <item.icon className="h-4 w-4" />
+                    <item.icon className="h-3.5 w-3.5" />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -114,6 +123,32 @@ export function PortalShell({ session, children }: PortalShellProps) {
             </button>
           </div>
         </div>
+
+        {/* Sub-barra tablet (md até lg) */}
+        <nav
+          aria-label="Navegação secundária"
+          className="hidden border-t border-white/10 px-4 py-2 md:flex lg:hidden"
+        >
+          <div className="mx-auto flex w-full max-w-6xl items-center gap-1 overflow-x-auto">
+            {navItems.map((item) => {
+              const active = pathname === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'border border-gold-500/50 bg-gold-500/15 text-gold-300'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                >
+                  <item.icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
       </header>
 
       {/* Conteúdo principal */}
@@ -124,30 +159,22 @@ export function PortalShell({ session, children }: PortalShellProps) {
         aria-label="Navegação móvel"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-gold-500/20 bg-obsidian-950/95 px-2 py-2 backdrop-blur-md md:hidden"
       >
-        <div className="mx-auto flex max-w-md items-center justify-around">
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-1 overflow-x-auto">
           {navItems.map((item) => {
             const active = pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold transition ${
-                  active ? 'text-gold-400' : 'text-white/55'
+                className={`flex min-w-[58px] flex-1 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[10px] font-semibold transition ${
+                  active ? 'bg-gold-500/10 text-gold-400' : 'text-white/55'
                 }`}
               >
-                <item.icon className="h-5 w-5" />
-                <span>{item.label}</span>
+                <item.icon className="h-4 w-4" />
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}
-          <Link
-            href={`/barbearia/${session.barbershopSlug}`}
-            target="_blank"
-            className="flex flex-col items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold text-white/55"
-          >
-            <ExternalLink className="h-5 w-5" />
-            <span>Pública</span>
-          </Link>
         </div>
       </nav>
     </div>
