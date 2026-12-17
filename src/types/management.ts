@@ -1,4 +1,4 @@
-import type { AppointmentRecord, Barber, StorageMode } from './booking';
+import type { AppointmentRecord, Barber, PaymentMethod, StorageMode } from './booking';
 
 export type UserRole = 'dono' | 'barbeiro';
 
@@ -24,6 +24,7 @@ export interface DashboardMetrics {
   totalAppointmentsToday: number;
   pendingCount: number;
   totalClients: number;
+  inactiveClientsCount: number;
 }
 
 export interface DashboardData {
@@ -60,9 +61,14 @@ export interface CashEntry {
   barbershopId: string;
   appointmentId: string | null;
   barberId: string | null;
+  barberName?: string;
+  customerName?: string;
+  serviceName?: string;
   description: string;
   amountKz: number;
+  paymentMethod: PaymentMethod;
   entryDate: string; // YYYY-MM-DD
+  entryTime?: string;
   createdAt: string;
 }
 
@@ -78,5 +84,95 @@ export interface BarberAgendaData {
   revenueTodayKz: number;
   completedToday: number;
   pendingToday: number;
+  mode: StorageMode;
+}
+
+// Fase 3: Clientes, Caixa e Relatórios
+export interface ClientSummary {
+  id: string; // telefone normalizado só dígitos
+  name: string;
+  phone: string;
+  lastVisitDate: string; // YYYY-MM-DD
+  daysSinceLastVisit: number;
+  isInactive: boolean; // > 21 dias (3 semanas) sem cortar
+  totalCuts: number;
+  totalSpentKz: number;
+  appointments: AppointmentRecord[];
+}
+
+export interface ClientsListData {
+  clients: ClientSummary[];
+  totalClients: number;
+  inactiveClientsCount: number;
+  mode: StorageMode;
+}
+
+export interface CashByPaymentMethod {
+  method: PaymentMethod;
+  label: string;
+  totalKz: number;
+  count: number;
+}
+
+export interface CashByBarber {
+  barberId: string;
+  barberName: string;
+  totalKz: number;
+  count: number;
+  dinheiroKz: number;
+  multicaixaExpressKz: number;
+  tpaKz: number;
+}
+
+export interface CashClosingData {
+  date: string;
+  totalRevenueKz: number;
+  totalPayments: number;
+  byPaymentMethod: CashByPaymentMethod[];
+  byBarber: CashByBarber[];
+  payments: CashEntry[];
+  mode: StorageMode;
+}
+
+export interface DailyRevenuePoint {
+  date: string; // YYYY-MM-DD
+  shortLabel: string; // ex: "12/12"
+  totalKz: number;
+  count: number;
+}
+
+export interface TopBarberReport {
+  barberId: string;
+  barberName: string;
+  specialty: string;
+  totalKz: number;
+  cutsCount: number;
+}
+
+export interface TopServiceReport {
+  serviceId: string;
+  serviceName: string;
+  count: number;
+  totalKz: number;
+}
+
+export interface ReportsData {
+  generatedDate: string;
+  barbershopName: string;
+  revenueLast7DaysKz: number;
+  revenueLast30DaysKz: number;
+  last7Days: DailyRevenuePoint[];
+  last30Days: DailyRevenuePoint[];
+  topBarbersMonth: TopBarberReport[];
+  topServices: TopServiceReport[];
+  todaySummary: {
+    totalRevenueKz: number;
+    totalPayments: number;
+    dinheiroKz: number;
+    multicaixaExpressKz: number;
+    tpaKz: number;
+    byBarber: CashByBarber[];
+  };
+  whatsappReportText: string;
   mode: StorageMode;
 }

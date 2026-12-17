@@ -3,7 +3,7 @@ import { getServerSession } from '@/lib/auth';
 import { BookingError } from '@/lib/booking-repository';
 import { persistDemoCookies } from '@/lib/demo-state';
 import { updateAppointmentStatus } from '@/lib/management-repository';
-import type { AppointmentStatus } from '@/types/booking';
+import type { AppointmentStatus, PaymentMethod } from '@/types/booking';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -18,14 +18,27 @@ export async function PATCH(
       return NextResponse.json({ error: 'Autenticação necessária.' }, { status: 401 });
     }
 
-    const body = (await request.json()) as { status?: AppointmentStatus };
+    const body = (await request.json()) as {
+      status?: AppointmentStatus;
+      paymentMethod?: PaymentMethod;
+    };
     if (!body.status) {
       return NextResponse.json({ error: 'Novo estado obrigatório.' }, { status: 400 });
     }
 
-    const result = await updateAppointmentStatus(session, context.params.id, body.status);
+    const result = await updateAppointmentStatus(
+      session,
+      context.params.id,
+      body.status,
+      body.paymentMethod
+    );
+
     const response = NextResponse.json(
-      { appointment: result.appointment, cashAddedKz: result.cashAddedKz },
+      {
+        appointment: result.appointment,
+        cashAddedKz: result.cashAddedKz,
+        paymentMethod: result.appointment.paymentMethod ?? null,
+      },
       { status: 200 }
     );
 

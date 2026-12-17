@@ -2,15 +2,20 @@ import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
 import { DEFAULT_BARBERS, DEFAULT_SERVICES } from './constants';
 import { getLuandaNow } from './format';
-import type { AppointmentRecord, Barber, BarberService } from '@/types/booking';
+import type {
+  AppointmentRecord,
+  AppointmentStatus,
+  Barber,
+  BarberService,
+  PaymentMethod,
+} from '@/types/booking';
 import type { BarberBlock, CashEntry } from '@/types/management';
 
 export const DEMO_COOKIES = {
   services: 'bp_demo_services',
   barbers: 'bp_demo_barbers',
-  appointments: 'bp_demo_appts',
+  apptDelta: 'bp_demo_appt_delta',
   blocks: 'bp_demo_blocks',
-  cash: 'bp_demo_cash',
 } as const;
 
 const DEMO_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -27,6 +32,27 @@ export interface DemoStoreSnapshot {
   appointments: AppointmentRecord[];
   blocks: BarberBlock[];
   cashEntries: CashEntry[];
+}
+
+interface DemoAppointmentDelta {
+  updates: Record<
+    string,
+    {
+      status: AppointmentStatus;
+      paymentMethod?: PaymentMethod | null;
+      completedAt?: string | null;
+    }
+  >;
+  added: AppointmentRecord[];
+}
+
+function shiftIsoDate(baseIso: string, deltaDays: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const utc = Date.UTC(y, m - 1, d) + deltaDays * 24 * 60 * 60 * 1000;
+  const target = new Date(utc);
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    target.getUTCDate()
+  ).padStart(2, '0')}`;
 }
 
 function getDefaultDemoBarbers(barbershopId: string): DemoBarberRecord[] {
@@ -54,131 +80,240 @@ function getSeedDemoAppointments(barbershopSlug: string): AppointmentRecord[] {
   const today = getLuandaNow().date;
   const nowIso = new Date().toISOString();
 
+  const makeAppt = (
+    id: string,
+    code: string,
+    date: string,
+    time: string,
+    serviceIndex: number,
+    barberIndex: number,
+    customerName: string,
+    customerPhone: string,
+    status: AppointmentStatus,
+    paymentMethod: PaymentMethod | null = null
+  ): AppointmentRecord => {
+    const svc = DEFAULT_SERVICES[serviceIndex];
+    const brb = DEFAULT_BARBERS[barberIndex];
+    return {
+      id,
+      referenceCode: code,
+      barbershopSlug,
+      barbershopName: 'Barbearia Elite Luanda',
+      serviceId: svc.id,
+      serviceName: svc.name,
+      priceKz: svc.priceKz,
+      barberId: brb.id,
+      barberName: brb.name,
+      date,
+      time,
+      customerName,
+      customerPhone,
+      status,
+      paymentMethod,
+      createdAt: nowIso,
+      completedAt: status === 'concluida' ? nowIso : null,
+      mode: 'demo',
+    };
+  };
+
   return [
-    {
-      id: 'demo-appt-1',
-      referenceCode: 'BP-LU0101',
-      barbershopSlug,
-      barbershopName: 'Barbearia Elite Luanda',
-      serviceId: '22222222-2222-4222-8222-222222222202',
-      serviceName: 'Corte + Barba',
-      priceKz: 5000,
-      barberId: '33333333-3333-4333-8333-333333333301',
-      barberName: 'Mestre Mateus',
-      date: today,
-      time: '09:00',
-      customerName: 'Paulo Mendes',
-      customerPhone: '+244 923 111 222',
-      status: 'concluida',
-      createdAt: nowIso,
-      completedAt: nowIso,
-      mode: 'demo',
-    },
-    {
-      id: 'demo-appt-2',
-      referenceCode: 'BP-LU0102',
-      barbershopSlug,
-      barbershopName: 'Barbearia Elite Luanda',
-      serviceId: '22222222-2222-4222-8222-222222222201',
-      serviceName: 'Corte Simples',
-      priceKz: 3000,
-      barberId: '33333333-3333-4333-8333-333333333302',
-      barberName: 'Hélio Kiala',
-      date: today,
-      time: '10:30',
-      customerName: 'Daniel Baptista',
-      customerPhone: '+244 924 333 444',
-      status: 'confirmada',
-      createdAt: nowIso,
-      mode: 'demo',
-    },
-    {
-      id: 'demo-appt-3',
-      referenceCode: 'BP-LU0103',
-      barbershopSlug,
-      barbershopName: 'Barbearia Elite Luanda',
-      serviceId: '22222222-2222-4222-8222-222222222204',
-      serviceName: 'Pintura',
-      priceKz: 7000,
-      barberId: '33333333-3333-4333-8333-333333333301',
-      barberName: 'Mestre Mateus',
-      date: today,
-      time: '14:00',
-      customerName: 'Ricardo Tavares',
-      customerPhone: '+244 925 555 666',
-      status: 'pendente',
-      createdAt: nowIso,
-      mode: 'demo',
-    },
-    {
-      id: 'demo-appt-4',
-      referenceCode: 'BP-LU0104',
-      barbershopSlug,
-      barbershopName: 'Barbearia Elite Luanda',
-      serviceId: '22222222-2222-4222-8222-222222222203',
-      serviceName: 'Barba',
-      priceKz: 2500,
-      barberId: '33333333-3333-4333-8333-333333333303',
-      barberName: 'Edson Domingos',
-      date: today,
-      time: '16:00',
-      customerName: 'Fábio Kiala',
-      customerPhone: '+244 926 777 888',
-      status: 'pendente',
-      createdAt: nowIso,
-      mode: 'demo',
-    },
+    // Marcações de HOJE
+    makeAppt(
+      'demo-appt-1',
+      'BP-LU0101',
+      today,
+      '09:00',
+      1,
+      0,
+      'Paulo Mendes',
+      '+244 923 111 222',
+      'concluida',
+      'multicaixa_express'
+    ),
+    makeAppt(
+      'demo-appt-2',
+      'BP-LU0102',
+      today,
+      '10:30',
+      0,
+      1,
+      'Daniel Baptista',
+      '+244 924 333 444',
+      'confirmada',
+      null
+    ),
+    makeAppt(
+      'demo-appt-3',
+      'BP-LU0103',
+      today,
+      '14:00',
+      3,
+      0,
+      'Ricardo Tavares',
+      '+244 925 555 666',
+      'pendente',
+      null
+    ),
+    makeAppt(
+      'demo-appt-4',
+      'BP-LU0104',
+      today,
+      '16:00',
+      2,
+      2,
+      'Fábio Kiala',
+      '+244 926 777 888',
+      'pendente',
+      null
+    ),
+
+    // Histórico recente (últimos 7-30 dias)
+    makeAppt(
+      'demo-hist-1',
+      'BP-LU0091',
+      shiftIsoDate(today, -1),
+      '10:00',
+      1,
+      0,
+      'Paulo Mendes',
+      '+244 923 111 222',
+      'concluida',
+      'dinheiro'
+    ),
+    makeAppt(
+      'demo-hist-2',
+      'BP-LU0092',
+      shiftIsoDate(today, -1),
+      '15:00',
+      0,
+      1,
+      'Wilson António',
+      '+244 927 201 301',
+      'concluida',
+      'tpa'
+    ),
+    makeAppt(
+      'demo-hist-3',
+      'BP-LU0093',
+      shiftIsoDate(today, -2),
+      '11:30',
+      3,
+      1,
+      'Daniel Baptista',
+      '+244 924 333 444',
+      'concluida',
+      'multicaixa_express'
+    ),
+    makeAppt(
+      'demo-hist-4',
+      'BP-LU0094',
+      shiftIsoDate(today, -3),
+      '17:00',
+      1,
+      2,
+      'Wilson António',
+      '+244 927 201 301',
+      'concluida',
+      'dinheiro'
+    ),
+    makeAppt(
+      'demo-hist-5',
+      'BP-LU0095',
+      shiftIsoDate(today, -5),
+      '09:30',
+      0,
+      0,
+      'Ricardo Tavares',
+      '+244 925 555 666',
+      'concluida',
+      'tpa'
+    ),
+    makeAppt(
+      'demo-hist-6',
+      'BP-LU0096',
+      shiftIsoDate(today, -6),
+      '14:30',
+      1,
+      0,
+      'Paulo Mendes',
+      '+244 923 111 222',
+      'concluida',
+      'multicaixa_express'
+    ),
+    makeAppt(
+      'demo-hist-7',
+      'BP-LU0097',
+      shiftIsoDate(today, -12),
+      '16:30',
+      2,
+      2,
+      'Fábio Kiala',
+      '+244 926 777 888',
+      'concluida',
+      'dinheiro'
+    ),
+
+    // 3 clientes sumidos (> 21 dias sem cortar)
+    makeAppt(
+      'demo-inactive-1',
+      'BP-LU0051',
+      shiftIsoDate(today, -24),
+      '11:00',
+      1,
+      0,
+      'Kelson Mateus',
+      '+244 923 810 101',
+      'concluida',
+      'dinheiro'
+    ),
+    makeAppt(
+      'demo-inactive-2',
+      'BP-LU0052',
+      shiftIsoDate(today, -31),
+      '15:30',
+      0,
+      1,
+      'Mauro Fonseca',
+      '+244 924 820 202',
+      'concluida',
+      'multicaixa_express'
+    ),
+    makeAppt(
+      'demo-inactive-3',
+      'BP-LU0053',
+      shiftIsoDate(today, -42),
+      '18:00',
+      3,
+      2,
+      'Dário Sebastião',
+      '+244 925 830 303',
+      'concluida',
+      'tpa'
+    ),
   ];
 }
 
-function getSeedDemoCash(barbershopId: string): CashEntry[] {
-  const today = getLuandaNow().date;
-  const nowIso = new Date().toISOString();
-  const [year, month] = today.split('-');
-  const earlierThisMonth = `${year}-${month}-01`;
-
-  return [
-    {
-      id: 'demo-cash-1',
+function buildCashFromAppointments(
+  barbershopId: string,
+  appointments: AppointmentRecord[]
+): CashEntry[] {
+  return appointments
+    .filter((appt) => appt.status === 'concluida')
+    .map((appt) => ({
+      id: `cash-${appt.id}`,
       barbershopId,
-      appointmentId: 'demo-appt-1',
-      barberId: '33333333-3333-4333-8333-333333333301',
-      description: 'Corte + Barba — Paulo Mendes',
-      amountKz: 5000,
-      entryDate: today,
-      createdAt: nowIso,
-    },
-    {
-      id: 'demo-cash-month-1',
-      barbershopId,
-      appointmentId: null,
-      barberId: '33333333-3333-4333-8333-333333333301',
-      description: 'Atendimentos anteriores do mês',
-      amountKz: 45000,
-      entryDate: earlierThisMonth,
-      createdAt: nowIso,
-    },
-    {
-      id: 'demo-cash-month-2',
-      barbershopId,
-      appointmentId: null,
-      barberId: '33333333-3333-4333-8333-333333333302',
-      description: 'Atendimentos anteriores do mês',
-      amountKz: 32000,
-      entryDate: earlierThisMonth,
-      createdAt: nowIso,
-    },
-    {
-      id: 'demo-cash-month-3',
-      barbershopId,
-      appointmentId: null,
-      barberId: '33333333-3333-4333-8333-333333333303',
-      description: 'Atendimentos anteriores do mês',
-      amountKz: 24500,
-      entryDate: earlierThisMonth,
-      createdAt: nowIso,
-    },
-  ];
+      appointmentId: appt.id,
+      barberId: appt.barberId,
+      barberName: appt.barberName,
+      customerName: appt.customerName,
+      serviceName: appt.serviceName,
+      description: `${appt.serviceName} — ${appt.customerName}`,
+      amountKz: appt.priceKz,
+      paymentMethod: appt.paymentMethod ?? 'dinheiro',
+      entryDate: appt.date,
+      entryTime: appt.time,
+      createdAt: appt.completedAt ?? appt.createdAt,
+    }));
 }
 
 interface GlobalDemoStateHolder {
@@ -188,12 +323,13 @@ interface GlobalDemoStateHolder {
 function getGlobalDemoMemory(barbershopId: string, barbershopSlug: string): DemoStoreSnapshot {
   const holder = globalThis as unknown as GlobalDemoStateHolder;
   if (!holder.__barberproDemoSnapshot) {
+    const seedAppointments = getSeedDemoAppointments(barbershopSlug);
     holder.__barberproDemoSnapshot = {
       services: getDefaultDemoServices(barbershopId),
       barbers: getDefaultDemoBarbers(barbershopId),
-      appointments: getSeedDemoAppointments(barbershopSlug),
+      appointments: seedAppointments,
       blocks: [],
-      cashEntries: getSeedDemoCash(barbershopId),
+      cashEntries: buildCashFromAppointments(barbershopId, seedAppointments),
     };
   }
   return holder.__barberproDemoSnapshot;
@@ -209,24 +345,94 @@ function parseJsonCookie<T>(name: string): T | null {
   }
 }
 
+function applyDeltaToAppointments(
+  base: AppointmentRecord[],
+  delta: DemoAppointmentDelta | null
+): AppointmentRecord[] {
+  if (!delta) return base;
+
+  const merged = base.map((item) => {
+    const patch = delta.updates[item.id];
+    if (!patch) return item;
+    return {
+      ...item,
+      status: patch.status,
+      paymentMethod: patch.paymentMethod ?? item.paymentMethod ?? null,
+      completedAt: patch.completedAt ?? item.completedAt ?? null,
+    };
+  });
+
+  const existingIds = new Set(merged.map((m) => m.id));
+  for (const added of delta.added) {
+    const patch = delta.updates[added.id];
+    const finalAdded = patch
+      ? {
+          ...added,
+          status: patch.status,
+          paymentMethod: patch.paymentMethod ?? added.paymentMethod ?? null,
+          completedAt: patch.completedAt ?? added.completedAt ?? null,
+        }
+      : added;
+    if (!existingIds.has(finalAdded.id)) {
+      merged.push(finalAdded);
+      existingIds.add(finalAdded.id);
+    }
+  }
+
+  return merged;
+}
+
+function computeDeltaFromAppointments(
+  seed: AppointmentRecord[],
+  current: AppointmentRecord[]
+): DemoAppointmentDelta {
+  const seedMap = new Map(seed.map((item) => [item.id, item]));
+  const updates: DemoAppointmentDelta['updates'] = {};
+  const added: AppointmentRecord[] = [];
+
+  for (const item of current) {
+    const original = seedMap.get(item.id);
+    if (!original) {
+      added.push(item);
+    } else if (
+      original.status !== item.status ||
+      original.paymentMethod !== item.paymentMethod
+    ) {
+      updates[item.id] = {
+        status: item.status,
+        paymentMethod: item.paymentMethod ?? null,
+        completedAt: item.completedAt ?? null,
+      };
+    }
+  }
+
+  return { updates, added: added.slice(-8) };
+}
+
 export function readDemoSnapshot(
   barbershopId: string = 'demo-elite-luanda',
   barbershopSlug: string = 'elite-luanda'
 ): DemoStoreSnapshot {
   const mem = getGlobalDemoMemory(barbershopId, barbershopSlug);
+  const seedAppointments = getSeedDemoAppointments(barbershopSlug);
 
   const cookieServices = parseJsonCookie<BarberService[]>(DEMO_COOKIES.services);
   const cookieBarbers = parseJsonCookie<DemoBarberRecord[]>(DEMO_COOKIES.barbers);
-  const cookieAppointments = parseJsonCookie<AppointmentRecord[]>(DEMO_COOKIES.appointments);
+  const cookieDelta = parseJsonCookie<DemoAppointmentDelta>(DEMO_COOKIES.apptDelta);
   const cookieBlocks = parseJsonCookie<BarberBlock[]>(DEMO_COOKIES.blocks);
-  const cookieCash = parseJsonCookie<CashEntry[]>(DEMO_COOKIES.cash);
+
+  const appointments = cookieDelta
+    ? applyDeltaToAppointments(seedAppointments, cookieDelta)
+    : mem.appointments;
+
+  const cashEntries = buildCashFromAppointments(barbershopId, appointments);
 
   return {
     services: cookieServices ?? mem.services,
     barbers: cookieBarbers ?? mem.barbers,
-    appointments: cookieAppointments ?? mem.appointments,
+    appointments,
     blocks: cookieBlocks ?? mem.blocks,
-    cashEntries: cookieCash ?? mem.cashEntries,
+    cashEntries,
   };
 }
 
@@ -234,14 +440,16 @@ export function updateDemoMemory(partial: Partial<DemoStoreSnapshot>): void {
   const mem = getGlobalDemoMemory('demo-elite-luanda', 'elite-luanda');
   if (partial.services) mem.services = partial.services;
   if (partial.barbers) mem.barbers = partial.barbers;
-  if (partial.appointments) mem.appointments = partial.appointments;
+  if (partial.appointments) {
+    mem.appointments = partial.appointments;
+    mem.cashEntries = buildCashFromAppointments('demo-elite-luanda', partial.appointments);
+  }
   if (partial.blocks) mem.blocks = partial.blocks;
   if (partial.cashEntries) mem.cashEntries = partial.cashEntries;
 }
 
 function writeCookieSafe(response: NextResponse, name: string, value: unknown): void {
   const serialized = encodeURIComponent(JSON.stringify(value));
-  // Mantém cookies abaixo de 3.8KB para compatibilidade total em todos os browsers
   if (serialized.length <= 3800) {
     response.cookies.set(name, serialized, {
       httpOnly: false,
@@ -260,10 +468,9 @@ export function persistDemoCookies(
   if (partial.services) writeCookieSafe(response, DEMO_COOKIES.services, partial.services);
   if (partial.barbers) writeCookieSafe(response, DEMO_COOKIES.barbers, partial.barbers);
   if (partial.appointments) {
-    writeCookieSafe(response, DEMO_COOKIES.appointments, partial.appointments.slice(-16));
+    const seed = getSeedDemoAppointments('elite-luanda');
+    const delta = computeDeltaFromAppointments(seed, partial.appointments);
+    writeCookieSafe(response, DEMO_COOKIES.apptDelta, delta);
   }
   if (partial.blocks) writeCookieSafe(response, DEMO_COOKIES.blocks, partial.blocks.slice(-30));
-  if (partial.cashEntries) {
-    writeCookieSafe(response, DEMO_COOKIES.cash, partial.cashEntries.slice(-20));
-  }
 }

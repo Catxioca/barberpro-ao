@@ -2,6 +2,8 @@ export type StorageMode = 'supabase' | 'demo';
 
 export type AppointmentStatus = 'pendente' | 'confirmada' | 'concluida' | 'cancelada';
 
+export type PaymentMethod = 'dinheiro' | 'multicaixa_express' | 'tpa';
+
 export interface Barbershop {
   id: string;
   slug: string;
@@ -72,6 +74,7 @@ export interface AppointmentRecord {
   customerName: string;
   customerPhone: string;
   status: AppointmentStatus;
+  paymentMethod?: PaymentMethod | null;
   notes?: string;
   createdAt: string;
   completedAt?: string | null;

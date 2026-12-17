@@ -54,6 +54,21 @@ Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Por
 
 ---
 
+## ✨ O que está incluído na Fase 3 (Caixa + Clientes + Relatórios)
+
+- **Página Clientes (`/clientes`):**
+  - Lista com nome, telefone, última visita, total de cortes e total gasto em Kz.
+  - Pesquisa por nome ou telefone, filtro para clientes sumidos (`> 3 semanas`), modal com histórico completo de marcações e botão directo WhatsApp: `"Olá [nome], já faz tempo que não cortas, queres marcar?"`.
+- **Página Caixa (`/caixa`):**
+  - Fecho de caixa do dia com total faturado hoje, total por barbeiro e separação por forma de pagamento (**Dinheiro**, **Multicaixa Express**, **TPA**).
+  - Ao clicar **Concluir** (tanto no Dashboard como em `/minha-agenda`), escolhe-se a forma de pagamento antes de finalizar e o pagamento entra automaticamente no caixa do dia.
+- **Relatórios (`/relatorios`):**
+  - Gráfico de faturação dos últimos **7 dias** e **30 dias**, **Top 3 barbeiros do mês**, **Top 3 serviços mais pedidos** e exportação do relatório do dia em texto para partilhar no **WhatsApp**.
+- **Notificação de Cliente Sumido no Dashboard (`/dashboard`):**
+  - Banner automático indicando quantos clientes não cortam há mais de 3 semanas, com botão directo para `/clientes?filtro=sumidos`.
+
+---
+
 ## 🛠️ Tecnologias
 
 - **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
@@ -160,8 +175,10 @@ Abra no navegador:
    - Adiciona colunas `phone`, `photo_url` e `email` em `barbers`, e expande os estados de `appointments`.
    - Cria `user_profiles` (permissões `dono` e `barbeiro`), `cash_entries` (caixa automático ao concluir marcação) e `barber_blocks` (bloqueios de Almoço/Folga).
    - Configura o trigger automático de caixa e as políticas RLS da Fase 2.
-5. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
-6. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
+5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql).
+   - Adiciona `payment_method` (`dinheiro`, `multicaixa_express`, `tpa`) em `appointments` e `cash_entries`, actualiza o trigger de fecho automático e adiciona índices para Clientes, Caixa e Relatórios.
+6. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
+7. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
 
 ---
 
