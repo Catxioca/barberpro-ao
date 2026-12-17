@@ -1,8 +1,11 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import {
+  AlertTriangle,
   Banknote,
+  Crown,
   Edit3,
   Phone,
   Plus,
@@ -13,10 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import { formatKz } from '@/lib/format';
+import { getPlanByCode, type PlanCode } from '@/lib/plans';
 import type { BarberWithRevenue } from '@/types/management';
 
 interface BarbersManagerClientProps {
   initialBarbers: BarberWithRevenue[];
+  currentPlanCode: PlanCode;
 }
 
 interface BarberFormState {
@@ -35,7 +40,10 @@ const EMPTY_FORM: BarberFormState = {
   experienceYears: '4',
 };
 
-export function BarbersManagerClient({ initialBarbers }: BarbersManagerClientProps) {
+export function BarbersManagerClient({
+  initialBarbers,
+  currentPlanCode,
+}: BarbersManagerClientProps) {
   const [barbers, setBarbers] = useState<BarberWithRevenue[]>(initialBarbers);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingBarber, setEditingBarber] = useState<BarberWithRevenue | null>(null);
@@ -43,7 +51,13 @@ export function BarbersManagerClient({ initialBarbers }: BarbersManagerClientPro
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [upgradeWarning, setUpgradeWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const plan = getPlanByCode(currentPlanCode);
+  const activeBarbersCount = barbers.filter((b) => b.active).length;
+  const reachedPlanLimit =
+    plan.maxBarbers !== null && activeBarbersCount >= plan.maxBarbers;
 
   async function refreshBarbers() {
     const res = await fetch('/api/admin/barbers', { cache: 'no-store' });
@@ -54,6 +68,15 @@ export function BarbersManagerClient({ initialBarbers }: BarbersManagerClientPro
   }
 
   function openAddModal() {
+    if (reachedPlanLimit) {
+      setUpgradeWarning(
+        plan.code === 'basico'
+          ? 'Faz upgrade para o Plano PRO para adicionar mais barbeiros'
+          : 'Faz upgrade para o Plano Premium para adicionar barbeiros ilimitados'
+      );
+      return;
+    }
+    setUpgradeWarning(null);
     setEditingBarber(null);
     setForm(EMPTY_FORM);
     setError(null);
@@ -143,9 +166,16 @@ export function BarbersManagerClient({ initialBarbers }: BarbersManagerClientPro
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-400">
-            Equipa & Desempenho
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold-400">
+              Equipa & Desempenho
+            </p>
+            <span className="inline-flex items-center gap-1 rounded-full border border-gold-500/35 bg-gold-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-gold-300">
+              <Crown className="h-3 w-3" />
+              {plan.name} ({activeBarbersCount}/
+              {plan.maxBarbers === null ? 'Ilimitado' : plan.maxBarbers} barbeiros)
+            </span>
+          </div>
           <h1 className="mt-1 font-display text-2xl font-bold text-white sm:text-3xl">
             Gestão de Barbeiros
           </h1>
@@ -163,6 +193,31 @@ export function BarbersManagerClient({ initialBarbers }: BarbersManagerClientPro
           <span>Adicionar Barbeiro</span>
         </button>
       </div>
+
+      {upgradeWarning && (
+        <div
+          role="alert"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4 sm:flex-row sm:items-center"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+            <div>
+              <p className="text-sm font-bold text-amber-200">{upgradeWarning}</p>
+              <p className="mt-0.5 text-xs text-amber-100/75">
+                O {plan.name} permite até {plan.maxBarbers} barbeiros activos. Actualize para
+                desbloquear até 10 barbeiros ou barbeiros ilimitados.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/planos"
+            className="gold-button inline-flex shrink-0 items-center justify-center rounded-xl px-4 py-2.5 text-xs font-bold text-obsidian-950"
+          >
+            Ver Planos & Upgrade
+          </Link>
+        </div>
+      )}
 
       {feedback && (
         <div

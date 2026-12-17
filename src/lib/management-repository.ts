@@ -14,6 +14,8 @@ import {
   isValidTimeSlot,
   normalizeAngolaPhone,
 } from './format';
+import { getPlanByCode } from './plans';
+import { getBarbershopPlatformInfo } from './platform-repository';
 import { getAuthenticatedSupabaseClient } from './supabase';
 import type {
   AppointmentRecord,
@@ -494,6 +496,21 @@ export async function createBarber(
 
   if (name.length < 2) {
     throw new BookingError('Indique o nome do barbeiro.', 400, 'INVALID_BARBER_NAME');
+  }
+
+  // Verificar limite de barbeiros conforme plano actual da barbearia
+  const platformInfo = await getBarbershopPlatformInfo(session.barbershopSlug);
+  const currentPlan = getPlanByCode(platformInfo.planCode);
+  if (currentPlan.maxBarbers !== null) {
+    const existingBarbers = await listBarbersWithRevenue(session);
+    const activeCount = existingBarbers.filter((b) => b.active).length;
+    if (activeCount >= currentPlan.maxBarbers) {
+      const upgradeMessage =
+        currentPlan.code === 'basico'
+          ? 'Faz upgrade para o Plano PRO para adicionar mais barbeiros'
+          : 'Faz upgrade para o Plano Premium para adicionar barbeiros ilimitados';
+      throw new BookingError(upgradeMessage, 403, 'PLAN_LIMIT_REACHED');
+    }
   }
 
   const avatarInitials = computeInitials(name);

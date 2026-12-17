@@ -82,6 +82,22 @@ Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Por
 
 ---
 
+## ✨ O que está incluído na Fase 5 (Super Admin + Planos + Lançamento)
+
+- **Super Admin (`/admin` + login separado `/admin/login`):**
+  - Dashboard global com Total de Barbearias, Total de Marcações hoje em todas as barbearias, Faturação total da plataforma e Activas / Bloqueadas.
+  - Lista de todas as barbearias com nome, dono, telefone, cidade, plano (alterável), data de registo, status e botão **Bloquear / Desbloquear** (ao bloquear, suspende o acesso ao dashboard e mostra *"Barbearia temporariamente indisponível"* em `/barbearia/[nome]`).
+  - Credenciais padrão em modo demonstração: `superadmin@barberpro.ao` / `adminpro2026` (configurável via `SUPER_ADMIN_EMAIL` e `SUPER_ADMIN_PASSWORD`).
+- **Registo de Nova Barbearia (`/registar`):**
+  - Cria automaticamente a conta da barbearia, a página pública `/barbearia/[nome-da-barbearia]` e os 4 serviços padrão em Kz, exibindo *"Parabéns! A tua página é: barberpro-ao.pages.dev/barbearia/[nome]"*.
+- **Planos de Assinatura (`/planos`) + Limites por Plano:**
+  - **Básico** (`15.000 Kz/mês`, até 3 barbeiros), **PRO** (`30.000 Kz/mês`, até 10 barbeiros — **Mais Popular**), **Premium** (`50.000 Kz/mês`, barbeiros ilimitados).
+  - Ao tentar adicionar o 4.º barbeiro no Plano Básico, bloqueia e avisa: *"Faz upgrade para o Plano PRO para adicionar mais barbeiros"*.
+- **Landing Page Comercial (`/`):**
+  - Hero de lançamento, Como Funciona (3 passos), Preços (3 planos), Depoimentos (Luanda, Viana, Talatona) e rodapé com WhatsApp de contacto.
+
+---
+
 ## 🛠️ Tecnologias
 
 - **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
@@ -188,9 +204,10 @@ Abra no navegador:
    - Adiciona colunas `phone`, `photo_url` e `email` em `barbers`, e expande os estados de `appointments`.
    - Cria `user_profiles` (permissões `dono` e `barbeiro`), `cash_entries` (caixa automático ao concluir marcação) e `barber_blocks` (bloqueios de Almoço/Folga).
    - Configura o trigger automático de caixa e as políticas RLS da Fase 2.
-5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql) e [`supabase/migrations/004_fase4.sql`](./supabase/migrations/004_fase4.sql).
+5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql), [`supabase/migrations/004_fase4.sql`](./supabase/migrations/004_fase4.sql) e [`supabase/migrations/005_fase5.sql`](./supabase/migrations/005_fase5.sql).
    - `003_fase3.sql`: adiciona `payment_method` (`dinheiro`, `multicaixa_express`, `tpa`) e índices de analítica.
    - `004_fase4.sql`: adiciona `payment_status` (`pendente`, `pago`, `pago_no_local`), `payment_channel` (`online`, `local`), `payment_reference` e trigger de entrada automática no caixa para pagamentos online.
+   - `005_fase5.sql`: cria a tabela `subscription_plans`, adiciona `owner_name`, `owner_email`, `city`, `plan_code` e `status` em `barbershops`, e habilita o perfil `super_admin`.
 6. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
 7. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
 

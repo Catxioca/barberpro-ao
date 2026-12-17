@@ -9,6 +9,7 @@ import {
   normalizeAngolaPhone,
   normalizeSlug,
 } from './format';
+import { getBarbershopPlatformInfo, listDemoBarbershops } from './platform-repository';
 import { getSupabaseClient } from './supabase';
 import type {
   AppointmentRecord,
@@ -36,14 +37,17 @@ function buildFallbackProfile(rawSlug: string): BarbershopProfile {
   const slug = normalizeSlug(rawSlug);
   const barbershopId = `demo-${slug}`;
   const snapshot = readDemoSnapshot(barbershopId, slug);
+  const registered = listDemoBarbershops().find((shop) => shop.slug === slug);
 
   const barbershop: Barbershop = {
     id: barbershopId,
     slug,
-    name: formatSlugToBarbershopName(slug),
-    tagline: 'Barbearia Premium em Angola · Atendimento por Marcação',
-    address: 'Luanda, Angola',
-    phone: '+244 923 456 789',
+    name: registered?.name ?? formatSlugToBarbershopName(slug),
+    tagline: registered
+      ? `Barbearia Premium em ${registered.city} · Atendimento por Marcação`
+      : 'Barbearia Premium em Angola · Atendimento por Marcação',
+    address: registered ? `${registered.city}, Angola` : 'Luanda, Angola',
+    phone: registered?.phone ?? '+244 923 456 789',
     openingHour: BUSINESS_HOURS.openingHour,
     closingHour: BUSINESS_HOURS.closingHour,
     slotIntervalMinutes: BUSINESS_HOURS.slotIntervalMinutes,
@@ -172,6 +176,15 @@ export async function getBookedSlots(
     );
   }
 
+  const platformInfo = await getBarbershopPlatformInfo(slug);
+  if (platformInfo.status === 'bloqueada') {
+    throw new BookingError(
+      'Barbearia temporariamente indisponível.',
+      403,
+      'BARBERSHOP_BLOCKED'
+    );
+  }
+
   const profile = await getBarbershopProfile(slug);
   const supabase = getSupabaseClient();
 
@@ -257,6 +270,15 @@ export async function createAppointment(
 
   if (!isValidIsoDate(input.date)) {
     throw new BookingError('Data de marcação inválida.', 400, 'INVALID_DATE');
+  }
+
+  const platformInfo = await getBarbershopPlatformInfo(slug);
+  if (platformInfo.status === 'bloqueada') {
+    throw new BookingError(
+      'Barbearia temporariamente indisponível.',
+      403,
+      'BARBERSHOP_BLOCKED'
+    );
   }
 
   const profile = await getBarbershopProfile(slug);

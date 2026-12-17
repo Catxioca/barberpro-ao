@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
+import { getBarbershopPlatformInfo, readRegisteredDemoOwners } from './platform-repository';
 import { getAuthenticatedSupabaseClient, getSupabaseClient, isSupabaseConfigured } from './supabase';
 import type { AuthSession, UserRole } from '@/types/management';
 
@@ -229,9 +230,16 @@ export async function authenticateWithPassword(
 
     const { data: shop } = await authedClient
       .from('barbershops')
-      .select('id, slug, name')
+      .select('id, slug, name, status')
       .eq('id', profile.barbershop_id)
       .maybeSingle();
+
+    if (shop?.status === 'bloqueada') {
+      return {
+        error:
+          'Acesso suspenso: esta barbearia encontra-se temporariamente bloqueada. Contacte o suporte BARBERPRO AO.',
+      };
+    }
 
     let barberName: string | null = null;
     if (profile.barber_id) {
@@ -261,6 +269,36 @@ export async function authenticateWithPassword(
   }
 
   // Modo demonstração (quando Supabase ainda não está configurado)
+  const registeredOwners = readRegisteredDemoOwners();
+  const registeredMatch = registeredOwners.find(
+    (item) => item.email.toLowerCase() === email && item.password === password
+  );
+
+  if (registeredMatch) {
+    const shopInfo = await getBarbershopPlatformInfo(registeredMatch.barbershopSlug);
+    if (shopInfo.status === 'bloqueada') {
+      return {
+        error:
+          'Acesso suspenso: esta barbearia encontra-se temporariamente bloqueada. Contacte o suporte BARBERPRO AO.',
+      };
+    }
+
+    return {
+      session: {
+        userId: `demo-owner-${registeredMatch.barbershopSlug}`,
+        email: registeredMatch.email,
+        fullName: registeredMatch.fullName,
+        role: 'dono',
+        barbershopId: registeredMatch.barbershopId,
+        barbershopSlug: registeredMatch.barbershopSlug,
+        barbershopName: registeredMatch.barbershopName,
+        barberId: null,
+        barberName: null,
+        mode: 'demo',
+      },
+    };
+  }
+
   const account = DEMO_ACCOUNTS.find(
     (item) => item.email.toLowerCase() === email && item.password === password
   );
@@ -269,6 +307,14 @@ export async function authenticateWithPassword(
     return {
       error:
         'Credenciais inválidas. Em modo demonstração use dono@barberpro.ao ou mateus@barberpro.ao (palavra-passe: barberpro123).',
+    };
+  }
+
+  const shopInfo = await getBarbershopPlatformInfo(account.barbershopSlug);
+  if (shopInfo.status === 'bloqueada') {
+    return {
+      error:
+        'Acesso suspenso: esta barbearia encontra-se temporariamente bloqueada. Contacte o suporte BARBERPRO AO.',
     };
   }
 
