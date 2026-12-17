@@ -1,0 +1,41 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #070707;
+    color: #ffffff;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #070707;
+    color: #ffffff;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.gold-gradient-text {
+  background: linear-gradient(135deg, #f9efc8 0%, #d4af37 48%, #b58e22 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.gold-button {
+  background: linear-gradient(135deg, #e2b634 0%, #d4af37 55%, #b58e22 100%);
+}
+
+.gold-button:hover {
+  background: linear-gradient(135deg, #ebc957 0%, #e2b634 55%, #c59b27 100%);
+}
+
+.barber-grid-bg {
+  background-image:
+    radial-gradient(circle at 18% 0%, rgba(212, 175, 55, 0.14), transparent 42%),
+    radial-gradient(circle at 82% 12%, rgba(212, 175, 55, 0.08), transparent 38%);
+}

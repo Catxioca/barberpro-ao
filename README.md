@@ -1,2 +1,174 @@
-# barberpro-ao
-SaaS para Barbearias em Angola - Marcações, Barbeiros, Caixa e Clientes
+# BARBERPRO AO 💈🇦🇴
+
+**SaaS para Barbearias em Angola — Marcações, Barbeiros, Caixa e Clientes.**
+
+Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Português de Angola com preços em **Kwanzas (Kz)**, pronta para base de dados **Supabase** e publicação em **Cloudflare Pages**.
+
+---
+
+## ✨ O que está incluído na Fase 1
+
+- **Estrutura inicial completa** com Next.js 14 (App Router), TypeScript e Tailwind CSS.
+- **Página pública de marcação `/barbearia/[nome]`** (ex.: `/barbearia/elite-luanda`, `/barbearia/rei-da-navalha`).
+- **Serviços pré-configurados em Kwanzas (Kz):**
+  - **Corte Simples** — `3.000 Kz`
+  - **Corte + Barba** — `5.000 Kz`
+  - **Barba** — `2.500 Kz`
+  - **Pintura** — `7.000 Kz`
+- **Fluxo de marcação em 6 passos:**
+  `Serviço → Barbeiro → Data → Hora → Nome + Telefone → Confirmar Marcação`
+- **Regras de negócio garantidas:**
+  - **Proibição de marcações duplicadas no mesmo horário para o mesmo barbeiro**, validada na interface, na API (`HTTP 409 Conflict`) e por índice único no PostgreSQL/Supabase.
+  - **Horário de funcionamento das 08:00 às 20:00** com intervalos de **30 minutos** (última marcação às `19:30`, fuso horário de referência `Africa/Luanda`).
+  - Validação de número de telemóvel angolano (`+244 9XX XXX XXX`) e botão de comprovativo via WhatsApp.
+- **Modo Dual (Supabase + Demonstração):** funciona imediatamente sem credenciais (modo demonstração) e liga-se automaticamente ao Supabase assim que as variáveis de ambiente forem definidas.
+
+---
+
+## 🛠️ Tecnologias
+
+- **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
+- **Linguagem:** TypeScript
+- **Estilos:** Tailwind CSS + Lucide Icons
+- **Base de Dados:** [Supabase](https://supabase.com/) (PostgreSQL + RLS)
+- **Alojamento:** [Cloudflare Pages](https://pages.cloudflare.com/) via `@cloudflare/next-on-pages`
+
+---
+
+## 📁 Estrutura do Projeto
+
+```text
+barberpro-ao/
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── appointments/route.ts    # POST: validação e criação de marcações (bloqueia duplicados)
+│   │   │   └── availability/route.ts    # GET: horários ocupados por barbeiro e data
+│   │   ├── barbearia/[nome]/page.tsx    # Página pública de marcação da barbearia
+│   │   ├── globals.css                  # Tema preto, dourado e branco
+│   │   ├── layout.tsx                   # Layout raiz (pt-AO)
+│   │   └── page.tsx                     # Página inicial BARBERPRO AO
+│   ├── components/
+│   │   ├── BarbershopLauncher.tsx       # Acesso rápido a /barbearia/[nome]
+│   │   └── BookingFlow.tsx              # Fluxo interactivo de marcação em 6 passos
+│   ├── lib/
+│   │   ├── booking-repository.ts        # Camada de dados (Supabase + fallback demo)
+│   │   ├── constants.ts                 # Serviços, barbeiros e horários (08h-20h)
+│   │   ├── format.ts                    # Formatação Kz, datas PT-AO, telemóvel +244 e slots
+│   │   └── supabase.ts                  # Cliente Supabase
+│   └── types/
+│       └── booking.ts                   # Tipos TypeScript
+├── supabase/
+│   └── migrations/
+│       └── 001_initial_schema.sql       # Tabelas, índice anti-duplicação, RLS e seed
+├── wrangler.toml                        # Configuração Cloudflare Pages (nodejs_compat)
+├── .env.example                         # Modelo de variáveis de ambiente
+└── README.md
+```
+
+---
+
+## 🚀 Como Correr o Projeto Localmente
+
+### 1. Pré-requisitos
+
+- **Node.js 18.17+** ou **20+**
+- **npm 9+**
+
+### 2. Clonar o repositório e instalar dependências
+
+```bash
+git clone https://github.com/Catxioca/barberpro-ao.git
+cd barberpro-ao
+npm install
+```
+
+### 3. Configurar variáveis de ambiente (opcional para teste rápido)
+
+Copie o ficheiro de exemplo:
+
+```bash
+cp .env.example .env.local
+```
+
+No Windows (PowerShell):
+
+```powershell
+Copy-Item .env.example .env.local
+```
+
+Edite `.env.local` com as chaves do seu projeto Supabase:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://SEU-PROJETO.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=SUA-CHAVE-ANON-PUBLICA
+```
+
+> **Nota:** Se deixar `.env.local` por preencher, o projeto corre automaticamente em **Modo Demonstração** para poder testar imediatamente o fluxo completo de marcação.
+
+### 4. Iniciar o servidor de desenvolvimento
+
+```bash
+npm run dev
+```
+
+Abra no navegador:
+- Página inicial: `http://localhost:3000`
+- Página pública de marcação de demonstração: `http://localhost:3000/barbearia/elite-luanda`
+
+---
+
+## 🗄️ Como Configurar o Supabase
+
+1. Crie um projeto gratuito em [supabase.com](https://supabase.com/).
+2. No painel do Supabase, vá a **SQL Editor → New Query**.
+3. Copie e execute todo o conteúdo do ficheiro [`supabase/migrations/001_initial_schema.sql`](./supabase/migrations/001_initial_schema.sql).
+   - Cria as tabelas `barbershops`, `services`, `barbers` e `appointments`.
+   - Cria o índice único `idx_unique_active_barber_slot` que impede duas marcações activas no mesmo horário para o mesmo barbeiro.
+   - Configura as políticas de **Row Level Security (RLS)**.
+   - Insere a barbearia de exemplo `elite-luanda` com os 4 serviços em Kz e 3 barbeiros.
+4. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
+
+---
+
+## ☁️ Como Publicar no Cloudflare Pages
+
+O projeto já inclui `runtime = 'edge'` nas rotas dinâmicas/API, `images.unoptimized = true` no `next.config.mjs` e `wrangler.toml` configurado.
+
+### Passo a passo no painel Cloudflare
+
+1. Aceda ao [Cloudflare Dashboard](https://dash.cloudflare.com/) e vá a **Workers & Pages → Create → Pages → Connect to Git**.
+2. Seleccione o repositório **`Catxioca/barberpro-ao`** e a branch **`main`**.
+3. Configure as definições de build:
+   - **Framework preset:** `Next.js`
+   - **Build command:** `npx @cloudflare/next-on-pages@1`
+   - **Build output directory:** `.vercel/output/static`
+4. Em **Environment variables** (Production e Preview), adicione:
+   - `NODE_VERSION` = `20`
+   - `NEXT_PUBLIC_SUPABASE_URL` = *(URL do seu projeto Supabase)*
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = *(Chave anon pública do Supabase)*
+5. Em **Settings → Functions → Compatibility flags**, garanta que está activa a flag:
+   - `nodejs_compat` (tanto em **Production** como em **Preview**).
+6. Clique em **Save and Deploy**.
+
+Em poucos minutos a sua aplicação estará publicada em `https://barberpro-ao.pages.dev` e acessível em:
+- `https://barberpro-ao.pages.dev/barbearia/elite-luanda`
+
+### Testar build Cloudflare localmente (opcional)
+
+```bash
+npm run pages:build
+```
+
+---
+
+## 🧪 Scripts Disponíveis
+
+| Comando | Descrição |
+| --- | --- |
+| `npm run dev` | Inicia o servidor local de desenvolvimento |
+| `npm run build` | Compila a aplicação Next.js para produção |
+| `npm run start` | Inicia o build de produção localmente |
+| `npm run typecheck` | Verifica erros de TypeScript (`tsc --noEmit`) |
+| `npm run lint` | Executa ESLint (`next lint`) |
+| `npm run pages:build` | Gera o bundle compatível com Cloudflare Pages |
