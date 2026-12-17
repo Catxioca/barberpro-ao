@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, Clock, MapPin, Phone, Scissors } from 'lucide-react';
+import { ArrowLeft, Clock, MapPin, Phone, Scissors, ShieldAlert } from 'lucide-react';
 import { BookingFlow } from '@/components/BookingFlow';
 import { getBarbershopProfile } from '@/lib/booking-repository';
 import { formatSlugToBarbershopName } from '@/lib/format';
+import { getBarbershopPlatformInfo } from '@/lib/platform-repository';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,37 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 export default async function BarbershopBookingPage({ params }: PageProps) {
-  const profile = await getBarbershopProfile(params.nome);
+  const [platformInfo, profile] = await Promise.all([
+    getBarbershopPlatformInfo(params.nome),
+    getBarbershopProfile(params.nome),
+  ]);
+
+  if (platformInfo.status === 'bloqueada') {
+    return (
+      <main className="barber-grid-bg flex min-h-screen items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md rounded-3xl border border-gold-500/30 bg-obsidian-900 p-8 text-center shadow-card">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-300">
+            <ShieldAlert className="h-8 w-8" />
+          </div>
+          <h1 className="mt-5 font-display text-2xl font-bold text-white">
+            Barbearia temporariamente indisponível
+          </h1>
+          <p className="mt-2 text-sm text-white/60">
+            {profile.barbershop.name} não está a aceitar marcações online neste momento. Tente
+            novamente mais tarde.
+          </p>
+          <Link
+            href="/"
+            className="gold-button mt-6 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-bold text-obsidian-950"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Voltar para BARBERPRO AO</span>
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   const { barbershop, mode } = profile;
 
   return (

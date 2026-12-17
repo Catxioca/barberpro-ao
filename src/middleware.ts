@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { decodeSessionToken, getHomeRouteForRole, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { decodeSuperAdminToken, SUPER_ADMIN_COOKIE_NAME } from '@/lib/super-admin-auth';
 
 const OWNER_ROUTES = [
   '/dashboard',
@@ -14,6 +15,27 @@ const BARBER_ROUTES = ['/minha-agenda'];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Protecção separada do Super Admin (/admin e /admin/login)
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    const superToken = request.cookies.get(SUPER_ADMIN_COOKIE_NAME)?.value;
+    const superSession = await decodeSuperAdminToken(superToken);
+
+    if (pathname === '/admin/login') {
+      if (superSession) {
+        return NextResponse.redirect(new URL('/admin', request.url));
+      }
+      return NextResponse.next();
+    }
+
+    if (!superSession) {
+      return NextResponse.redirect(new URL('/admin/login', request.url));
+    }
+
+    return NextResponse.next();
+  }
+
+  // Protecção das rotas das barbearias (DONO e BARBEIRO)
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = await decodeSessionToken(token);
 
@@ -50,6 +72,8 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/login',
+    '/admin',
+    '/admin/:path*',
     '/dashboard/:path*',
     '/barbeiros/:path*',
     '/servicos/:path*',
