@@ -3,11 +3,13 @@ import { readDemoSnapshot } from './demo-state';
 import {
   formatSlugToBarbershopName,
   generateReferenceCode,
+  getIsoWeekday,
   isValidAngolaPhone,
   isValidIsoDate,
   isValidTimeSlot,
   normalizeAngolaPhone,
   normalizeSlug,
+  normalizeWorkingDays,
 } from './format';
 import { getBarbershopPlatformInfo, listDemoBarbershops } from './platform-repository';
 import { getSupabaseClient } from './supabase';
@@ -36,20 +38,46 @@ export class BookingError extends Error {
 function buildFallbackProfile(rawSlug: string): BarbershopProfile {
   const slug = normalizeSlug(rawSlug);
   const barbershopId = `demo-${slug}`;
-  const snapshot = readDemoSnapshot(barbershopId, slug);
   const registered = listDemoBarbershops().find((shop) => shop.slug === slug);
+  const snapshot = readDemoSnapshot(
+    barbershopId,
+    slug,
+    registered
+      ? {
+          config: {
+            name: registered.name,
+            city: registered.city,
+            whatsapp: registered.phone,
+            tagline: `Barbearia Premium em ${registered.city} · Atendimento por Marcação`,
+          },
+          owner: {
+            name: registered.ownerName,
+            phone: registered.phone,
+            email: registered.ownerEmail,
+          },
+        }
+      : undefined
+  );
+
+  const cfg = snapshot.config;
+  const locationParts = [cfg.neighborhood, cfg.city].filter(Boolean);
+  const formattedAddress =
+    locationParts.length > 0 ? `${locationParts.join(', ')} — Angola` : 'Luanda, Angola';
 
   const barbershop: Barbershop = {
     id: barbershopId,
     slug,
-    name: registered?.name ?? formatSlugToBarbershopName(slug),
-    tagline: registered
-      ? `Barbearia Premium em ${registered.city} · Atendimento por Marcação`
-      : 'Barbearia Premium em Angola · Atendimento por Marcação',
-    address: registered ? `${registered.city}, Angola` : 'Luanda, Angola',
-    phone: registered?.phone ?? '+244 923 456 789',
-    openingHour: BUSINESS_HOURS.openingHour,
-    closingHour: BUSINESS_HOURS.closingHour,
+    name: cfg.name || registered?.name || formatSlugToBarbershopName(slug),
+    tagline: cfg.tagline,
+    address: formattedAddress,
+    city: cfg.city || 'Luanda',
+    neighborhood: cfg.neighborhood || '',
+    phone: cfg.whatsapp || registered?.phone || '+244 923 456 789',
+    whatsapp: cfg.whatsapp || registered?.phone || '+244 923 456 789',
+    logoUrl: cfg.logoUrl ?? null,
+    openingHour: cfg.openingHour,
+    closingHour: cfg.closingHour,
+    workingDays: normalizeWorkingDays(cfg.workingDays),
     slotIntervalMinutes: BUSINESS_HOURS.slotIntervalMinutes,
   };
 
@@ -140,16 +168,30 @@ export async function getBarbershopProfile(rawSlug: string): Promise<BarbershopP
           }))
         : DEFAULT_BARBERS.map((b) => ({ ...b, barbershopId: shop.id, active: true }));
 
+    const city = shop.city ?? 'Luanda';
+    const neighborhood = shop.neighborhood ?? '';
+    const whatsapp = shop.whatsapp ?? shop.phone ?? '+244 923 456 789';
+    const locationParts = [neighborhood, city].filter(Boolean);
+    const address =
+      locationParts.length > 0
+        ? `${locationParts.join(', ')} — Angola`
+        : shop.address ?? 'Luanda, Angola';
+
     return {
       barbershop: {
         id: shop.id,
         slug: shop.slug,
         name: shop.name,
         tagline: shop.tagline ?? 'Barbearia Premium em Angola',
-        address: shop.address ?? 'Luanda, Angola',
-        phone: shop.phone ?? '+244 923 456 789',
+        address,
+        city,
+        neighborhood,
+        phone: shop.phone ?? whatsapp,
+        whatsapp,
+        logoUrl: shop.logo_url ?? null,
         openingHour: shop.opening_hour ?? BUSINESS_HOURS.openingHour,
         closingHour: shop.closing_hour ?? BUSINESS_HOURS.closingHour,
+        workingDays: normalizeWorkingDays(shop.working_days),
         slotIntervalMinutes: shop.slot_interval_minutes ?? BUSINESS_HOURS.slotIntervalMinutes,
       },
       services,
@@ -283,6 +325,15 @@ export async function createAppointment(
 
   const profile = await getBarbershopProfile(slug);
 
+  const chosenWeekday = getIsoWeekday(input.date);
+  if (!profile.barbershop.workingDays.includes(chosenWeekday)) {
+    throw new BookingError(
+      `${profile.barbershop.name} encontra-se fechada neste dia da semana. Escolha outra data.`,
+      400,
+      'SHOP_CLOSED_DAY'
+    );
+  }
+
   if (
     !isValidTimeSlot(
       input.time,
@@ -291,8 +342,10 @@ export async function createAppointment(
       profile.barbershop.slotIntervalMinutes
     )
   ) {
+    const openStr = `${String(profile.barbershop.openingHour).padStart(2, '0')}:00`;
+    const closeStr = `${String(profile.barbershop.closingHour).padStart(2, '0')}:00`;
     throw new BookingError(
-      'Horário fora do funcionamento permitido (08:00 às 20:00, intervalos de 30 minutos).',
+      `Horário fora do funcionamento desta barbearia (${openStr} às ${closeStr}, intervalos de ${profile.barbershop.slotIntervalMinutes} minutos).`,
       400,
       'INVALID_TIME'
     );

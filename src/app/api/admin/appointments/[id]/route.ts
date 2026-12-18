@@ -43,7 +43,7 @@ export async function PATCH(
     );
 
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {

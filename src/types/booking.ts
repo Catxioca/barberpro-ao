@@ -14,9 +14,14 @@ export interface Barbershop {
   name: string;
   tagline: string;
   address: string;
+  city: string;
+  neighborhood: string;
   phone: string;
+  whatsapp: string;
+  logoUrl: string | null;
   openingHour: number;
   closingHour: number;
+  workingDays: number[]; // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
   slotIntervalMinutes: number;
 }
 

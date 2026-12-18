@@ -32,7 +32,7 @@ export async function PATCH(
 
     const response = NextResponse.json({ barber: result.barber }, { status: 200 });
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {

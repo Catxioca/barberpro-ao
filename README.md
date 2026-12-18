@@ -98,6 +98,20 @@ Aplicação web premium (preto, dourado e branco), desenhada mobile-first em Por
 
 ---
 
+## ✨ O que está incluído na Fase 6 (Perfil, Horários e Preços 100% por Barbearia)
+
+- **Nova Página Definições (`/definicoes`, só DONO):**
+  - Edição de Nome da Barbearia, Slogan/Descrição, WhatsApp da barbearia (que recebe as confirmações de marcação), Cidade/Bairro, Hora de Abertura e Fecho personalizadas (ex.: `08h–22h` ou `09h–20h`), Dias de Funcionamento e Logo/Foto (upload simples ou URL).
+- **Serviços 100% Isolados por Barbearia (`/servicos`):**
+  - Cada barbearia mantém os seus próprios serviços, nomes, preços em Kz e durações sem interferir noutras barbearias.
+  - Suporte completo a **Adicionar, Editar nome/preço/duração, Activar/Desactivar e Apagar**.
+- **Barbeiros Isolados por Barbearia (`/barbeiros`):**
+  - Cada barbeiro pertence exclusivamente à sua barbearia, com edição de nome, telefone e especialidade.
+- **Página Pública Personalizada (`/barbearia/[nome]`):**
+  - Mostra nome, logo/foto, slogan, cidade/bairro, horário e dias reais da barbearia, e aviso automático **"Fechado agora, abre às XXh"** quando fora do horário de funcionamento.
+
+---
+
 ## 🛠️ Tecnologias
 
 - **Framework:** [Next.js 14](https://nextjs.org/) (App Router + Edge Runtime)
@@ -204,10 +218,11 @@ Abra no navegador:
    - Adiciona colunas `phone`, `photo_url` e `email` em `barbers`, e expande os estados de `appointments`.
    - Cria `user_profiles` (permissões `dono` e `barbeiro`), `cash_entries` (caixa automático ao concluir marcação) e `barber_blocks` (bloqueios de Almoço/Folga).
    - Configura o trigger automático de caixa e as políticas RLS da Fase 2.
-5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql), [`supabase/migrations/004_fase4.sql`](./supabase/migrations/004_fase4.sql) e [`supabase/migrations/005_fase5.sql`](./supabase/migrations/005_fase5.sql).
+5. Por fim, execute [`supabase/migrations/003_fase3.sql`](./supabase/migrations/003_fase3.sql), [`supabase/migrations/004_fase4.sql`](./supabase/migrations/004_fase4.sql), [`supabase/migrations/005_fase5.sql`](./supabase/migrations/005_fase5.sql) e [`supabase/migrations/006_fase6.sql`](./supabase/migrations/006_fase6.sql).
    - `003_fase3.sql`: adiciona `payment_method` (`dinheiro`, `multicaixa_express`, `tpa`) e índices de analítica.
    - `004_fase4.sql`: adiciona `payment_status` (`pendente`, `pago`, `pago_no_local`), `payment_channel` (`online`, `local`), `payment_reference` e trigger de entrada automática no caixa para pagamentos online.
    - `005_fase5.sql`: cria a tabela `subscription_plans`, adiciona `owner_name`, `owner_email`, `city`, `plan_code` e `status` em `barbershops`, e habilita o perfil `super_admin`.
+   - `006_fase6.sql`: adiciona `whatsapp`, `neighborhood`, `logo_url`, `working_days` em `barbershops`, permite horários dinâmicos (06h–24h) e política RLS para o dono editar a sua barbearia.
 6. Crie os utilizadores em **Authentication → Users** no Supabase e associe cada UUID em `public.user_profiles` com `role = 'dono'` ou `role = 'barbeiro'` (e respectivo `barber_id`).
 7. Em **Project Settings → API**, copie o **Project URL** e a chave **anon public** para `.env.local` (e para o Cloudflare Pages).
 

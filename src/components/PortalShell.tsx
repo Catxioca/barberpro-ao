@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LogOut,
   Scissors,
+  Settings,
   Sparkles,
   Users,
   Wallet,
@@ -38,6 +39,7 @@ export function PortalShell({ session, children }: PortalShellProps) {
           { href: '/relatorios', label: 'Relatórios', icon: BarChart3 },
           { href: '/barbeiros', label: 'Barbeiros', icon: Users },
           { href: '/servicos', label: 'Serviços', icon: Sparkles },
+          { href: '/definicoes', label: 'Definições', icon: Settings },
         ]
       : [{ href: '/minha-agenda', label: 'Minha Agenda', icon: CalendarClock }];
 

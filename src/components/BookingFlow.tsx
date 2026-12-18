@@ -396,7 +396,7 @@ export function BookingFlow({ profile }: BookingFlowProps) {
     const whatsappText = encodeURIComponent(
       `Olá, acabei de marcar ${confirmedAppointment.serviceName} para ${formattedDateForWa} às ${confirmedAppointment.time} com ${confirmedAppointment.barberName}. Nome: ${confirmedAppointment.customerName}`
     );
-    const cleanShopPhone = barbershop.phone.replace(/\D/g, '');
+    const cleanShopPhone = (barbershop.whatsapp || barbershop.phone).replace(/\D/g, '');
     const whatsappHref = `https://wa.me/${cleanShopPhone || '244923456789'}?text=${whatsappText}`;
     const paidOnline = confirmedAppointment.paymentStatus === 'pago';
 
@@ -512,6 +512,12 @@ export function BookingFlow({ profile }: BookingFlowProps) {
   }
 
   const activeStepMeta = STEPS[step - 1];
+  const dynamicSubtitle =
+    step === 4
+      ? `Atendimento das ${String(barbershop.openingHour).padStart(2, '0')}:00 às ${String(
+          barbershop.closingHour
+        ).padStart(2, '0')}:00 (intervalos de ${barbershop.slotIntervalMinutes} min)`
+      : activeStepMeta.subtitle;
 
   return (
     <div className="space-y-6 pb-24 sm:pb-6">
@@ -613,7 +619,7 @@ export function BookingFlow({ profile }: BookingFlowProps) {
             <h2 className="mt-1 font-display text-2xl font-bold text-white">
               {activeStepMeta.title}
             </h2>
-            <p className="mt-1 text-sm text-white/60">{activeStepMeta.subtitle}</p>
+            <p className="mt-1 text-sm text-white/60">{dynamicSubtitle}</p>
           </div>
         </div>
 
@@ -749,11 +755,13 @@ export function BookingFlow({ profile }: BookingFlowProps) {
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-7">
               {selectableDays.map((day) => {
+                const isClosedDay = !barbershop.workingDays.includes(day.weekday);
                 const selected = selectedDate === day.iso;
                 return (
                   <button
                     key={day.iso}
                     type="button"
+                    disabled={isClosedDay}
                     onClick={() => {
                       if (selectedDate !== day.iso) {
                         setSelectedDate(day.iso);
@@ -762,16 +770,24 @@ export function BookingFlow({ profile }: BookingFlowProps) {
                       setErrorMessage(null);
                     }}
                     className={`flex flex-col items-center rounded-2xl border px-2 py-3.5 transition active:scale-[0.98] ${
-                      selected
+                      isClosedDay
+                        ? 'cursor-not-allowed border-white/5 bg-white/[0.02] text-white/25'
+                        : selected
                         ? 'border-gold-500 bg-gold-500/15 text-white shadow-gold'
                         : 'border-white/10 bg-obsidian-950/70 text-white/80 hover:border-gold-500/45'
                     }`}
                   >
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-gold-400">
+                    <span
+                      className={`text-[11px] font-semibold uppercase tracking-wider ${
+                        isClosedDay ? 'text-white/30' : 'text-gold-400'
+                      }`}
+                    >
                       {day.isToday ? 'Hoje' : day.isTomorrow ? 'Amanhã' : day.weekdayShort}
                     </span>
-                    <span className="mt-1 text-xl font-bold text-white">{day.dayNumber}</span>
-                    <span className="text-xs text-white/50">{day.monthShort}</span>
+                    <span className="mt-1 text-xl font-bold">{day.dayNumber}</span>
+                    <span className="text-xs opacity-60">
+                      {isClosedDay ? 'Fechado' : day.monthShort}
+                    </span>
                   </button>
                 );
               })}
@@ -837,10 +853,12 @@ export function BookingFlow({ profile }: BookingFlowProps) {
             ) : (
               <div className="space-y-5">
                 {[
-                  { label: 'Manhã (08:00 – 11:30)', slots: groupedSlots.manha },
-                  { label: 'Tarde (12:00 – 17:30)', slots: groupedSlots.tarde },
-                  { label: 'Fim de Tarde / Noite (18:00 – 19:30)', slots: groupedSlots.noite },
-                ].map((group) => (
+                  { label: 'Manhã', slots: groupedSlots.manha },
+                  { label: 'Tarde', slots: groupedSlots.tarde },
+                  { label: 'Fim de Tarde / Noite', slots: groupedSlots.noite },
+                ]
+                  .filter((group) => group.slots.length > 0)
+                  .map((group) => (
                   <div key={group.label}>
                     <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-[0.16em] text-white/50">
                       {group.label}

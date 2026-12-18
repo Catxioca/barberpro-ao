@@ -47,7 +47,7 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({ service: result.service }, { status: 201 });
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {

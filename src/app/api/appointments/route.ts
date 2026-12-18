@@ -50,7 +50,11 @@ export async function POST(request: Request) {
 
     const response = NextResponse.json({ appointment: result.appointment }, { status: 201 });
     if (result.demoAppointments) {
-      persistDemoCookies(response, { appointments: result.demoAppointments });
+      persistDemoCookies(
+        response,
+        { appointments: result.demoAppointments },
+        result.appointment.barbershopSlug
+      );
     }
     return response;
   } catch (error) {
