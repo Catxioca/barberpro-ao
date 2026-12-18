@@ -79,13 +79,28 @@ export function RegisterBarbershopForm({
         }),
       });
 
-      const payload = await response.json();
+      const rawText = await response.text();
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch {
+        payload = { error: rawText || `Erro HTTP ${response.status} ao comunicar com o servidor.` };
+      }
+
       if (!response.ok) {
-        setError(payload.error || 'Não foi possível criar a barbearia.');
+        const baseError =
+          typeof payload.error === 'string' && payload.error.trim()
+            ? payload.error
+            : `Não foi possível criar a barbearia (HTTP ${response.status}).`;
+        const extraDetails =
+          typeof payload.details === 'string' && payload.details.trim()
+            ? ` — ${payload.details}`
+            : '';
+        setError(`${baseError}${extraDetails}`);
         return;
       }
 
-      setCreated(payload as RegisterBarbershopResult);
+      setCreated(payload as unknown as RegisterBarbershopResult);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
       setError('Falha de ligação ao servidor. Tente novamente.');
