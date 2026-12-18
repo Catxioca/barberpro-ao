@@ -14,7 +14,13 @@ import {
   normalizeSlug,
 } from './format';
 import { getPlanByCode, normalizePlanCode, type PlanCode } from './plans';
-import { getAuthenticatedSupabaseClient, getSupabaseClient, isSupabaseConfigured } from './supabase';
+import {
+  getAuthenticatedSupabaseClient,
+  getSupabaseAdminClient,
+  getSupabaseClient,
+  getSupabaseEnvDiagnostics,
+  isSupabaseConfigured,
+} from './supabase';
 import type {
   BarbershopStatus,
   PlatformBarbershop,
@@ -249,7 +255,9 @@ export async function getSuperAdminDashboardData(
   const today = getLuandaNow().date;
   const supabase =
     session.mode === 'supabase' && isSupabaseConfigured()
-      ? getAuthenticatedSupabaseClient(session.accessToken) ?? getSupabaseClient()
+      ? getSupabaseAdminClient() ??
+        getAuthenticatedSupabaseClient(session.accessToken) ??
+        getSupabaseClient()
       : null;
 
   if (supabase) {
@@ -368,7 +376,9 @@ export async function updateBarbershopPlatformSettings(
 
   const supabase =
     session.mode === 'supabase' && isSupabaseConfigured()
-      ? getAuthenticatedSupabaseClient(session.accessToken) ?? getSupabaseClient()
+      ? getSupabaseAdminClient() ??
+        getAuthenticatedSupabaseClient(session.accessToken) ??
+        getSupabaseClient()
       : null;
 
   if (supabase) {
@@ -435,6 +445,65 @@ export async function updateBarbershopPlatformSettings(
   return { barbershop: updated, demoShopsDelta: nextDelta };
 }
 
+function formatSupabaseStepError(
+  step: string,
+  table: string,
+  error: { code?: string; message?: string; details?: string; hint?: string }
+): BookingError {
+  const pgCode = error.code ?? 'UNKNOWN';
+  const rawDetails = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+
+  console.error(`[api/register] Falha no passo "${step}" (tabela: ${table})`, {
+    code: pgCode,
+    message: error.message,
+    details: error.details,
+    hint: error.hint,
+  });
+
+  if (pgCode === '42501') {
+    return new BookingError(
+      `Permissão bloqueada pelas políticas RLS na tabela "${table}". Configure SUPABASE_SERVICE_ROLE_KEY nas variáveis de ambiente do Vercel e execute a migração 007_fix_register_rls.sql no Supabase.`,
+      500,
+      'RLS_BLOCKED',
+      `${table}: ${rawDetails}`
+    );
+  }
+
+  if (pgCode === '42P01' || pgCode === '42703') {
+    return new BookingError(
+      `Base de dados Supabase desactualizada (tabela/coluna em falta em "${table}"). Execute todas as migrações 001 a 007 no SQL Editor do Supabase.`,
+      500,
+      'MISSING_MIGRATION',
+      `${table} (${pgCode}): ${rawDetails}`
+    );
+  }
+
+  if (pgCode === '23505') {
+    return new BookingError(
+      'Já existe um registo duplicado para esta barbearia ou email.',
+      409,
+      'DUPLICATE_RECORD',
+      rawDetails
+    );
+  }
+
+  if (pgCode === '23503') {
+    return new BookingError(
+      `Referência inválida ao gravar em "${table}". Verifique se a migração 005_fase5.sql (tabela subscription_plans) foi aplicada no Supabase.`,
+      500,
+      'FOREIGN_KEY_ERROR',
+      `${table}: ${rawDetails}`
+    );
+  }
+
+  return new BookingError(
+    `Erro ao gravar na tabela "${table}" (${pgCode}): ${error.message || 'erro desconhecido'}.`,
+    500,
+    'DB_ERROR',
+    rawDetails
+  );
+}
+
 export async function registerNewBarbershop(input: RegisterBarbershopInput): Promise<{
   result: RegisterBarbershopResult;
   demoShopsDelta?: DemoShopsDelta;
@@ -472,14 +541,32 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
   const normalizedPhone = normalizeAngolaPhone(input.phone);
   const publicPath = `/barbearia/${slug}`;
   const publicUrl = `barberpro-ao.pages.dev${publicPath}`;
+
+  const envDiag = getSupabaseEnvDiagnostics();
   const supabase = getSupabaseClient();
+  const adminClient = getSupabaseAdminClient();
+
+  console.info('[api/register] Início de registo de barbearia', {
+    slug,
+    city,
+    planCode,
+    mode: supabase ? 'supabase' : 'demo',
+    ...envDiag,
+  });
 
   if (supabase) {
-    const { data: existingSlug } = await supabase
+    const readClient = adminClient ?? supabase;
+
+    // 1. Verificar se o slug já existe
+    const { data: existingSlug, error: slugCheckError } = await readClient
       .from('barbershops')
       .select('id')
       .eq('slug', slug)
       .maybeSingle();
+
+    if (slugCheckError) {
+      throw formatSupabaseStepError('verificar_slug', 'barbershops', slugCheckError);
+    }
 
     if (existingSlug) {
       throw new BookingError(
@@ -489,58 +576,178 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
       );
     }
 
-    const { data: authSignUp, error: authError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { full_name: ownerName, role: 'dono' } },
-    });
+    // 2. Criar utilizador no Supabase Auth
+    let createdUserId: string | null = null;
+    let writeClient = adminClient;
 
-    if (authError || !authSignUp.user) {
+    if (adminClient) {
+      const { data: createdAuth, error: adminAuthError } =
+        await adminClient.auth.admin.createUser({
+          email,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: ownerName, role: 'dono' },
+        });
+
+      if (adminAuthError || !createdAuth?.user) {
+        console.error('[api/register] Erro em auth.admin.createUser', {
+          code: adminAuthError?.code,
+          status: adminAuthError?.status,
+          message: adminAuthError?.message,
+        });
+        const msg = adminAuthError?.message || 'Não foi possível criar a conta de acesso.';
+        const isAlreadyRegistered =
+          msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered');
+        throw new BookingError(
+          isAlreadyRegistered
+            ? 'Este email já está registado. Entre em /login ou utilize outro email.'
+            : `Erro ao criar conta no Supabase Auth: ${msg}`,
+          isAlreadyRegistered ? 409 : 400,
+          isAlreadyRegistered ? 'EMAIL_EXISTS' : 'AUTH_ADMIN_CREATE_ERROR',
+          msg
+        );
+      }
+
+      createdUserId = createdAuth.user.id;
+    } else {
+      console.warn(
+        '[api/register] SUPABASE_SERVICE_ROLE_KEY não configurada; a tentar registo via auth.signUp.'
+      );
+
+      const { data: authSignUp, error: authError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: ownerName, role: 'dono' } },
+      });
+
+      if (authError || !authSignUp.user) {
+        console.error('[api/register] Erro em auth.signUp (sem SUPABASE_SERVICE_ROLE_KEY)', {
+          code: authError?.code,
+          status: authError?.status,
+          message: authError?.message,
+        });
+        throw new BookingError(
+          `Erro ao criar conta (${authError?.message || 'falha no Supabase Auth'}). Recomenda-se configurar SUPABASE_SERVICE_ROLE_KEY nas variáveis de ambiente do Vercel.`,
+          400,
+          'AUTH_SIGNUP_ERROR',
+          authError?.message
+        );
+      }
+
+      if (!authSignUp.session?.access_token) {
+        console.error(
+          '[api/register] auth.signUp devolveu session=null e SUPABASE_SERVICE_ROLE_KEY não está definida. O RLS bloqueará os inserts.'
+        );
+        throw new BookingError(
+          'Falta configurar SUPABASE_SERVICE_ROLE_KEY no Vercel (Settings → Environment Variables). Sem esta chave, o Supabase exige confirmação de email e bloqueia a criação automática da barbearia por RLS.',
+          500,
+          'MISSING_SERVICE_ROLE_KEY',
+          'Defina SUPABASE_SERVICE_ROLE_KEY (chave service_role do Supabase → Project Settings → API) no Vercel e faça Redeploy.'
+        );
+      }
+
+      createdUserId = authSignUp.user.id;
+      writeClient = getAuthenticatedSupabaseClient(authSignUp.session.access_token);
+    }
+
+    if (!writeClient || !createdUserId) {
       throw new BookingError(
-        authError?.message || 'Não foi possível criar a conta de acesso.',
-        400,
-        'AUTH_SIGNUP_ERROR'
+        'Não foi possível inicializar a ligação segura ao Supabase para completar o registo.',
+        500,
+        'SUPABASE_CLIENT_INIT_ERROR'
       );
     }
 
-    const authedClient =
-      getAuthenticatedSupabaseClient(authSignUp.session?.access_token) ?? supabase;
+    const rollbackRegistration = async (shopId?: string) => {
+      if (shopId) {
+        await writeClient!.from('barbershops').delete().eq('id', shopId);
+      }
+      if (adminClient && createdUserId) {
+        await adminClient.auth.admin.deleteUser(createdUserId);
+      }
+    };
 
-    const { data: shopRow, error: shopError } = await authedClient
+    // 3. Criar barbearia (tenta com colunas completas 005/006; se 42703, tenta 005; se falhar, erro claro)
+    const fullShopPayload = {
+      slug,
+      name: barbershopName,
+      tagline: `Barbearia Premium em ${city}`,
+      address: `${city}, Angola`,
+      phone: normalizedPhone,
+      whatsapp: normalizedPhone,
+      owner_name: ownerName,
+      owner_email: email,
+      city,
+      neighborhood: '',
+      plan_code: planCode,
+      status: 'ativa',
+      opening_hour: 8,
+      closing_hour: 20,
+      working_days: [0, 1, 2, 3, 4, 5, 6],
+      slot_interval_minutes: 30,
+      active: true,
+    };
+
+    let shopInsert = await writeClient
       .from('barbershops')
-      .insert({
-        slug,
-        name: barbershopName,
-        tagline: `Barbearia Premium em ${city}`,
-        address: `${city}, Angola`,
-        phone: normalizedPhone,
-        owner_name: ownerName,
-        owner_email: email,
-        city,
-        plan_code: planCode,
-        status: 'ativa',
-        opening_hour: 8,
-        closing_hour: 20,
-        slot_interval_minutes: 30,
-        active: true,
-      })
+      .insert(fullShopPayload)
       .select('*')
       .single();
 
-    if (shopError || !shopRow) {
-      throw new BookingError('Não foi possível criar a barbearia na base de dados.', 500, 'DB_ERROR');
+    if (shopInsert.error && shopInsert.error.code === '42703') {
+      console.warn(
+        '[api/register] Algumas colunas da migração 006 ainda não existem em barbershops; a tentar com colunas base da Fase 5.',
+        shopInsert.error.message
+      );
+      shopInsert = await writeClient
+        .from('barbershops')
+        .insert({
+          slug,
+          name: barbershopName,
+          tagline: `Barbearia Premium em ${city}`,
+          address: `${city}, Angola`,
+          phone: normalizedPhone,
+          owner_name: ownerName,
+          owner_email: email,
+          city,
+          plan_code: planCode,
+          status: 'ativa',
+          opening_hour: 8,
+          closing_hour: 20,
+          slot_interval_minutes: 30,
+          active: true,
+        })
+        .select('*')
+        .single();
     }
 
-    // Cria perfil do Dono + os 4 serviços padrão + 1 barbeiro inicial (o próprio dono)
-    await authedClient.from('user_profiles').insert({
-      id: authSignUp.user.id,
+    if (shopInsert.error || !shopInsert.data) {
+      await rollbackRegistration();
+      throw formatSupabaseStepError(
+        'criar_barbearia',
+        'barbershops',
+        shopInsert.error ?? { message: 'Resposta vazia ao criar barbearia.' }
+      );
+    }
+
+    const shopRow = shopInsert.data;
+
+    // 4. Criar perfil do Dono em user_profiles
+    const { error: profileError } = await writeClient.from('user_profiles').insert({
+      id: createdUserId,
       barbershop_id: shopRow.id,
       role: 'dono',
       full_name: ownerName,
       email,
     });
 
-    await authedClient.from('services').insert(
+    if (profileError) {
+      await rollbackRegistration(shopRow.id);
+      throw formatSupabaseStepError('criar_perfil_dono', 'user_profiles', profileError);
+    }
+
+    // 5. Criar os 4 serviços padrão da barbearia
+    const { error: servicesError } = await writeClient.from('services').insert(
       DEFAULT_SERVICES.map((svc) => ({
         barbershop_id: shopRow.id,
         name: svc.name,
@@ -552,7 +759,13 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
       }))
     );
 
-    await authedClient.from('barbers').insert({
+    if (servicesError) {
+      await rollbackRegistration(shopRow.id);
+      throw formatSupabaseStepError('criar_servicos_padrao', 'services', servicesError);
+    }
+
+    // 6. Criar barbeiro inicial (o próprio dono)
+    let barberInsert = await writeClient.from('barbers').insert({
       barbershop_id: shopRow.id,
       name: ownerName,
       specialty: DEFAULT_BARBERS[0].specialty,
@@ -561,6 +774,28 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
       phone: normalizedPhone,
       email,
       active: true,
+    });
+
+    if (barberInsert.error && barberInsert.error.code === '42703') {
+      barberInsert = await writeClient.from('barbers').insert({
+        barbershop_id: shopRow.id,
+        name: ownerName,
+        specialty: DEFAULT_BARBERS[0].specialty,
+        experience_years: 5,
+        avatar_initials: ownerName.slice(0, 2).toUpperCase(),
+        active: true,
+      });
+    }
+
+    if (barberInsert.error) {
+      await rollbackRegistration(shopRow.id);
+      throw formatSupabaseStepError('criar_barbeiro_inicial', 'barbers', barberInsert.error);
+    }
+
+    console.info('[api/register] Barbearia criada com sucesso no Supabase', {
+      barbershopId: shopRow.id,
+      slug,
+      usedServiceRole: Boolean(adminClient),
     });
 
     const shop: PlatformBarbershop = {

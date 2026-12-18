@@ -26,12 +26,19 @@ import type {
 export class BookingError extends Error {
   status: number;
   code: string;
+  details?: string;
 
-  constructor(message: string, status: number = 400, code: string = 'VALIDATION_ERROR') {
+  constructor(
+    message: string,
+    status: number = 400,
+    code: string = 'VALIDATION_ERROR',
+    details?: string
+  ) {
     super(message);
     this.name = 'BookingError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
