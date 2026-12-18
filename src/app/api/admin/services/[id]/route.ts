@@ -26,11 +26,12 @@ export async function PATCH(
       description: body.description,
       priceKz: body.priceKz,
       durationMinutes: body.durationMinutes,
+      active: body.active,
     });
 
     const response = NextResponse.json({ service: result.service }, { status: 200 });
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {
@@ -57,7 +58,7 @@ export async function DELETE(
     const result = await deleteService(session, context.params.id);
     const response = NextResponse.json({ ok: true }, { status: 200 });
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {

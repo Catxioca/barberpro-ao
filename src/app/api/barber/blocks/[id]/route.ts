@@ -23,7 +23,7 @@ export async function DELETE(
     const result = await deleteBarberBlock(session, context.params.id);
     const response = NextResponse.json({ ok: true }, { status: 200 });
     if (result.demoPartial) {
-      persistDemoCookies(response, result.demoPartial);
+      persistDemoCookies(response, result.demoPartial, session.barbershopSlug);
     }
     return response;
   } catch (error) {

@@ -13,11 +13,13 @@ export function formatKz(amount: number): string {
  * Normaliza slug da URL para pesquisa consistente
  */
 export function normalizeSlug(raw: string): string {
-  return decodeURIComponent(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'elite-luanda';
+  return (
+    decodeURIComponent(raw)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'elite-luanda'
+  );
 }
 
 /**
@@ -45,8 +47,8 @@ export function formatSlugToBarbershopName(slug: string): string {
 }
 
 /**
- * Gera todos os horários disponíveis de 08:00 até às 20:00 (última marcação 19:30)
- * em intervalos de 30 minutos.
+ * Gera todos os horários disponíveis de acordo com hora de abertura/fecho
+ * da barbearia em intervalos de 30 minutos.
  */
 export function generateTimeSlots(
   openingHour: number = BUSINESS_HOURS.openingHour,
@@ -54,8 +56,10 @@ export function generateTimeSlots(
   intervalMinutes: number = BUSINESS_HOURS.slotIntervalMinutes
 ): string[] {
   const slots: string[] = [];
-  const startMinutes = openingHour * 60;
-  const endMinutes = closingHour * 60;
+  const safeOpen = Math.max(0, Math.min(23, Math.floor(openingHour)));
+  const safeClose = Math.max(safeOpen + 1, Math.min(24, Math.floor(closingHour)));
+  const startMinutes = safeOpen * 60;
+  const endMinutes = safeClose * 60;
 
   for (let current = startMinutes; current < endMinutes; current += intervalMinutes) {
     const hours = Math.floor(current / 60);
@@ -87,20 +91,36 @@ export function isValidIsoDate(dateStr: string): boolean {
   );
 }
 
+export function getIsoWeekday(dateStr: string): number {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
 /**
- * Devolve data e hora actuais no fuso horário de Luanda (UTC+1)
+ * Devolve data, dia da semana e hora actuais no fuso horário de Luanda (UTC+1)
  */
-export function getLuandaNow(): { date: string; minutesSinceMidnight: number } {
+export function getLuandaNow(): {
+  date: string;
+  weekday: number;
+  hour: number;
+  minute: number;
+  minutesSinceMidnight: number;
+} {
   const now = new Date();
   const luandaMillis = now.getTime() + 60 * 60 * 1000;
   const luandaDate = new Date(luandaMillis);
   const year = luandaDate.getUTCFullYear();
   const month = String(luandaDate.getUTCMonth() + 1).padStart(2, '0');
   const day = String(luandaDate.getUTCDate()).padStart(2, '0');
-  const minutesSinceMidnight = luandaDate.getUTCHours() * 60 + luandaDate.getUTCMinutes();
+  const hour = luandaDate.getUTCHours();
+  const minute = luandaDate.getUTCMinutes();
+  const minutesSinceMidnight = hour * 60 + minute;
 
   return {
     date: `${year}-${month}-${day}`,
+    weekday: luandaDate.getUTCDay(),
+    hour,
+    minute,
     minutesSinceMidnight,
   };
 }
@@ -141,8 +161,72 @@ const MONTHS_FULL = [
   'Dezembro',
 ];
 
+export const ALL_WEEKDAYS = [
+  { value: 1, short: 'Seg', full: 'Segunda-feira' },
+  { value: 2, short: 'Ter', full: 'Terça-feira' },
+  { value: 3, short: 'Qua', full: 'Quarta-feira' },
+  { value: 4, short: 'Qui', full: 'Quinta-feira' },
+  { value: 5, short: 'Sex', full: 'Sexta-feira' },
+  { value: 6, short: 'Sáb', full: 'Sábado' },
+  { value: 0, short: 'Dom', full: 'Domingo' },
+] as const;
+
+export function normalizeWorkingDays(days?: number[] | null): number[] {
+  if (!Array.isArray(days) || days.length === 0) {
+    return [0, 1, 2, 3, 4, 5, 6];
+  }
+  const clean = Array.from(
+    new Set(days.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  );
+  return clean.length > 0 ? clean : [1, 2, 3, 4, 5, 6];
+}
+
+export function formatWorkingDaysLabel(workingDays: number[]): string {
+  const days = normalizeWorkingDays(workingDays);
+  if (days.length === 7) return 'Todos os dias';
+  const sorted = [...days].sort((a, b) => a - b);
+  if (sorted.join(',') === '1,2,3,4,5,6') return 'Segunda a Sábado';
+  if (sorted.join(',') === '1,2,3,4,5') return 'Segunda a Sexta';
+  if (sorted.join(',') === '2,3,4,5,6') return 'Terça a Sábado';
+  return ALL_WEEKDAYS.filter((w) => days.includes(w.value))
+    .map((w) => w.short)
+    .join(', ');
+}
+
+export function getBarbershopOpenStatus(
+  openingHour: number,
+  closingHour: number,
+  workingDays: number[]
+): { isOpen: boolean; message: string } {
+  const now = getLuandaNow();
+  const validDays = normalizeWorkingDays(workingDays);
+  const openStr = `${String(openingHour).padStart(2, '0')}h`;
+  const closeStr = `${String(closingHour).padStart(2, '0')}h`;
+
+  const isWorkingDayToday = validDays.includes(now.weekday);
+  const openMinutes = openingHour * 60;
+  const closeMinutes = closingHour * 60;
+
+  if (
+    isWorkingDayToday &&
+    now.minutesSinceMidnight >= openMinutes &&
+    now.minutesSinceMidnight < closeMinutes
+  ) {
+    return {
+      isOpen: true,
+      message: `Aberto agora · Fecha às ${closeStr}`,
+    };
+  }
+
+  return {
+    isOpen: false,
+    message: `Fechado agora, abre às ${openStr}`,
+  };
+}
+
 export interface SelectableDay {
   iso: string;
+  weekday: number;
   weekdayShort: string;
   dayNumber: string;
   monthShort: string;
@@ -161,11 +245,13 @@ export function getNextDays(count: number = 14): SelectableDay[] {
     const year = current.getUTCFullYear();
     const monthIndex = current.getUTCMonth();
     const day = current.getUTCDate();
+    const weekday = current.getUTCDay();
     const iso = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
     days.push({
       iso,
-      weekdayShort: WEEKDAYS_SHORT[current.getUTCDay()],
+      weekday,
+      weekdayShort: WEEKDAYS_SHORT[weekday],
       dayNumber: String(day).padStart(2, '0'),
       monthShort: MONTHS_SHORT[monthIndex],
       isToday: i === 0,

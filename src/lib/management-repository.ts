@@ -5,14 +5,17 @@ import {
 import { BookingError } from './booking-repository';
 import {
   readDemoSnapshot,
+  type DemoBarbershopConfig,
   type DemoBarberRecord,
   type DemoStoreSnapshot,
 } from './demo-state';
 import {
   getLuandaNow,
+  isValidAngolaPhone,
   isValidIsoDate,
   isValidTimeSlot,
   normalizeAngolaPhone,
+  normalizeWorkingDays,
 } from './format';
 import { getPlanByCode } from './plans';
 import { getBarbershopPlatformInfo } from './platform-repository';
@@ -670,7 +673,6 @@ export async function listServices(session: AuthSession): Promise<BarberService[
       .from('services')
       .select('*')
       .eq('barbershop_id', session.barbershopId)
-      .eq('active', true)
       .order('sort_order', { ascending: true });
 
     return (data ?? []).map((row) => ({
@@ -686,7 +688,7 @@ export async function listServices(session: AuthSession): Promise<BarberService[
   }
 
   const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
-  return snapshot.services.filter((s) => s.active !== false);
+  return snapshot.services;
 }
 
 export interface ServiceUpsertInput {
@@ -694,6 +696,7 @@ export interface ServiceUpsertInput {
   description?: string;
   priceKz: number;
   durationMinutes: number;
+  active?: boolean;
 }
 
 export async function createService(
@@ -800,6 +803,9 @@ export async function updateService(
       }
       patch.duration_minutes = duration;
     }
+    if (input.active !== undefined) {
+      patch.active = Boolean(input.active);
+    }
 
     const { data, error } = await supabase
       .from('services')
@@ -843,6 +849,7 @@ export async function updateService(
       input.durationMinutes !== undefined
         ? Math.round(Number(input.durationMinutes))
         : current.durationMinutes,
+    active: input.active !== undefined ? Boolean(input.active) : current.active !== false,
   };
 
   if (updated.name.length < 2) {
@@ -869,12 +876,24 @@ export async function deleteService(
     session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
 
   if (supabase) {
-    // Soft-delete (active = false) para não violar chaves estrangeiras de marcações anteriores
     const { error } = await supabase
       .from('services')
-      .update({ active: false })
+      .delete()
       .eq('id', serviceId)
       .eq('barbershop_id', session.barbershopId);
+
+    // Se houver marcações históricas referenciando este serviço, desactiva em segurança
+    if (error && error.code === '23503') {
+      const { error: softErr } = await supabase
+        .from('services')
+        .update({ active: false })
+        .eq('id', serviceId)
+        .eq('barbershop_id', session.barbershopId);
+      if (softErr) {
+        throw new BookingError('Não foi possível remover o serviço.', 500, 'DB_ERROR');
+      }
+      return {};
+    }
 
     if (error) {
       throw new BookingError('Não foi possível remover o serviço.', 500, 'DB_ERROR');
@@ -885,6 +904,195 @@ export async function deleteService(
   const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
   const nextServices = snapshot.services.filter((s) => s.id !== serviceId);
   return { demoPartial: { services: nextServices } };
+}
+
+export interface BarbershopSettingsData {
+  slug: string;
+  name: string;
+  tagline: string;
+  whatsapp: string;
+  city: string;
+  neighborhood: string;
+  openingHour: number;
+  closingHour: number;
+  workingDays: number[];
+  logoUrl: string | null;
+  mode: AuthSession['mode'];
+}
+
+export async function getBarbershopSettings(
+  session: AuthSession
+): Promise<BarbershopSettingsData> {
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const { data } = await supabase
+      .from('barbershops')
+      .select('*')
+      .eq('id', session.barbershopId)
+      .maybeSingle();
+
+    if (data) {
+      return {
+        slug: data.slug,
+        name: data.name,
+        tagline: data.tagline ?? '',
+        whatsapp: data.whatsapp ?? data.phone ?? '+244 923 456 789',
+        city: data.city ?? 'Luanda',
+        neighborhood: data.neighborhood ?? '',
+        openingHour: data.opening_hour ?? 8,
+        closingHour: data.closing_hour ?? 20,
+        workingDays: normalizeWorkingDays(data.working_days),
+        logoUrl: data.logo_url ?? null,
+        mode: 'supabase',
+      };
+    }
+  }
+
+  const snapshot = readDemoSnapshot(session.barbershopId, session.barbershopSlug);
+  const cfg = snapshot.config;
+  return {
+    slug: session.barbershopSlug,
+    name: cfg.name,
+    tagline: cfg.tagline,
+    whatsapp: cfg.whatsapp,
+    city: cfg.city,
+    neighborhood: cfg.neighborhood,
+    openingHour: cfg.openingHour,
+    closingHour: cfg.closingHour,
+    workingDays: normalizeWorkingDays(cfg.workingDays),
+    logoUrl: cfg.logoUrl ?? null,
+    mode: 'demo',
+  };
+}
+
+export async function updateBarbershopSettings(
+  session: AuthSession,
+  input: Partial<DemoBarbershopConfig>
+): Promise<{
+  settings: BarbershopSettingsData;
+  demoPartial?: Partial<DemoStoreSnapshot>;
+}> {
+  const current = await getBarbershopSettings(session);
+
+  const name = (input.name ?? current.name).trim();
+  const tagline = (input.tagline ?? current.tagline).trim();
+  const rawWhatsapp = (input.whatsapp ?? current.whatsapp).trim();
+  const city = (input.city ?? current.city).trim() || 'Luanda';
+  const neighborhood = (input.neighborhood ?? current.neighborhood).trim();
+  const openingHour = Math.floor(Number(input.openingHour ?? current.openingHour));
+  const closingHour = Math.floor(Number(input.closingHour ?? current.closingHour));
+  const workingDays = normalizeWorkingDays(input.workingDays ?? current.workingDays);
+  const logoUrl =
+    input.logoUrl !== undefined ? (input.logoUrl?.trim() || null) : current.logoUrl;
+
+  if (name.length < 2) {
+    throw new BookingError('O nome da barbearia deve ter pelo menos 2 caracteres.', 400, 'INVALID_NAME');
+  }
+  if (!isValidAngolaPhone(rawWhatsapp)) {
+    throw new BookingError(
+      'Indique um WhatsApp angolano válido (ex: +244 923 456 789).',
+      400,
+      'INVALID_PHONE'
+    );
+  }
+  if (!Number.isInteger(openingHour) || openingHour < 5 || openingHour > 22) {
+    throw new BookingError('Hora de abertura inválida (entre 05h e 22h).', 400, 'INVALID_HOURS');
+  }
+  if (!Number.isInteger(closingHour) || closingHour <= openingHour || closingHour > 24) {
+    throw new BookingError(
+      'A hora de fecho deve ser superior à hora de abertura (até 24h).',
+      400,
+      'INVALID_HOURS'
+    );
+  }
+
+  const whatsapp = normalizeAngolaPhone(rawWhatsapp);
+  const address = [neighborhood, city].filter(Boolean).join(', ') + ' — Angola';
+
+  const supabase =
+    session.mode === 'supabase' ? getAuthenticatedSupabaseClient(session.accessToken) : null;
+
+  if (supabase) {
+    const fullPatch: Record<string, unknown> = {
+      name,
+      tagline,
+      phone: whatsapp,
+      whatsapp,
+      city,
+      neighborhood,
+      address,
+      opening_hour: openingHour,
+      closing_hour: closingHour,
+      working_days: workingDays,
+      logo_url: logoUrl,
+    };
+
+    let updateRes = await supabase
+      .from('barbershops')
+      .update(fullPatch)
+      .eq('id', session.barbershopId)
+      .select('*')
+      .single();
+
+    if (updateRes.error && updateRes.error.code === '42703') {
+      updateRes = await supabase
+        .from('barbershops')
+        .update({
+          name,
+          tagline,
+          phone: whatsapp,
+          address,
+          opening_hour: openingHour,
+          closing_hour: closingHour,
+        })
+        .eq('id', session.barbershopId)
+        .select('*')
+        .single();
+    }
+
+    if (updateRes.error) {
+      throw new BookingError('Não foi possível guardar as definições na base de dados.', 500, 'DB_ERROR');
+    }
+
+    return {
+      settings: {
+        slug: session.barbershopSlug,
+        name,
+        tagline,
+        whatsapp,
+        city,
+        neighborhood,
+        openingHour,
+        closingHour,
+        workingDays,
+        logoUrl,
+        mode: 'supabase',
+      },
+    };
+  }
+
+  const nextConfig: DemoBarbershopConfig = {
+    name,
+    tagline,
+    whatsapp,
+    city,
+    neighborhood,
+    openingHour,
+    closingHour,
+    workingDays,
+    logoUrl,
+  };
+
+  return {
+    settings: {
+      slug: session.barbershopSlug,
+      ...nextConfig,
+      mode: 'demo',
+    },
+    demoPartial: { config: nextConfig },
+  };
 }
 
 export async function getBarberAgendaData(
@@ -1034,7 +1242,9 @@ export async function createBarberBlocks(
     throw new BookingError('Motivo inválido. Escolha Almoço ou Folga.', 400, 'INVALID_REASON');
   }
 
-  const validTimes = Array.from(new Set(input.times)).filter((time) => isValidTimeSlot(time));
+  const validTimes = Array.from(new Set(input.times)).filter((time) =>
+    isValidTimeSlot(time, 5, 24, 30)
+  );
   if (validTimes.length === 0) {
     throw new BookingError(
       'Seleccione pelo menos um horário válido entre 08:00 e 19:30.',

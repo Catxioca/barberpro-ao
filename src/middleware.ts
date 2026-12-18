@@ -10,6 +10,7 @@ const OWNER_ROUTES = [
   '/caixa',
   '/relatorios',
   '/lembretes',
+  '/definicoes',
 ];
 const BARBER_ROUTES = ['/minha-agenda'];
 
@@ -81,6 +82,7 @@ export const config = {
     '/caixa/:path*',
     '/relatorios/:path*',
     '/lembretes/:path*',
+    '/definicoes/:path*',
     '/minha-agenda/:path*',
   ],
 };

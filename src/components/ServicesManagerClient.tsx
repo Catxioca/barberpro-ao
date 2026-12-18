@@ -7,6 +7,7 @@ import {
   Edit3,
   ExternalLink,
   Plus,
+  Power,
   Scissors,
   Sparkles,
   Trash2,
@@ -46,6 +47,7 @@ export function ServicesManagerClient({
   const [form, setForm] = useState<ServiceFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,6 +116,29 @@ export function ServicesManagerClient({
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleToggleActive(service: BarberService) {
+    setTogglingId(service.id);
+    setFeedback(null);
+    const nextActive = service.active === false;
+    try {
+      const response = await fetch(`/api/admin/services/${service.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: nextActive }),
+      });
+      if (response.ok) {
+        await refreshServices();
+        setFeedback(
+          nextActive
+            ? `Serviço "${service.name}" activado e visível em /barbearia/${barbershopSlug}.`
+            : `Serviço "${service.name}" desactivado (ocultado de /barbearia/${barbershopSlug}).`
+        );
+      }
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -196,58 +221,92 @@ export function ServicesManagerClient({
 
       {/* Lista de Serviços */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {services.map((service) => (
-          <article
-            key={service.id}
-            className="flex flex-col justify-between rounded-3xl border border-white/10 bg-obsidian-900 p-5 transition hover:border-gold-500/35"
-          >
-            <div>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-gold-500/35 bg-gold-500/10 text-gold-400">
-                    <Scissors className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-bold text-white">{service.name}</h2>
-                    <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-white/55">
-                      <Clock className="h-3 w-3 text-gold-400" />
-                      {service.durationMinutes} min
+        {services.map((service) => {
+          const isActive = service.active !== false;
+          return (
+            <article
+              key={service.id}
+              className={`flex flex-col justify-between rounded-3xl border p-5 transition ${
+                isActive
+                  ? 'border-white/10 bg-obsidian-900 hover:border-gold-500/35'
+                  : 'border-white/5 bg-obsidian-900/50 opacity-70'
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-gold-500/35 bg-gold-500/10 text-gold-400">
+                      <Scissors className="h-5 w-5" />
                     </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-white">{service.name}</h2>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            isActive
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                          }`}
+                        >
+                          {isActive ? 'Activo' : 'Desactivado'}
+                        </span>
+                      </div>
+                      <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-white/55">
+                        <Clock className="h-3 w-3 text-gold-400" />
+                        {service.durationMinutes} min
+                      </span>
+                    </div>
                   </div>
+
+                  <span className="text-xl font-bold text-gold-400">
+                    {formatKz(service.priceKz)}
+                  </span>
                 </div>
 
-                <span className="text-xl font-bold text-gold-400">
-                  {formatKz(service.priceKz)}
-                </span>
+                {service.description && (
+                  <p className="mt-3 text-xs leading-relaxed text-white/60">
+                    {service.description}
+                  </p>
+                )}
               </div>
 
-              {service.description && (
-                <p className="mt-3 text-xs leading-relaxed text-white/60">{service.description}</p>
-              )}
-            </div>
+              <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => openEditModal(service)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-white transition hover:border-gold-500/45 hover:text-gold-300"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>Editar</span>
+                </button>
 
-            <div className="mt-5 flex items-center gap-2 border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={() => openEditModal(service)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-xs font-semibold text-white transition hover:border-gold-500/45 hover:text-gold-300"
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-                <span>Editar Preço / Dados</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={togglingId === service.id}
+                  onClick={() => handleToggleActive(service)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition disabled:opacity-50 ${
+                    isActive
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                  }`}
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  <span>{isActive ? 'Desactivar' : 'Activar'}</span>
+                </button>
 
-              <button
-                type="button"
-                disabled={deletingId === service.id}
-                onClick={() => handleDelete(service)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Remover</span>
-              </button>
-            </div>
-          </article>
-        ))}
+                <button
+                  type="button"
+                  disabled={deletingId === service.id}
+                  onClick={() => handleDelete(service)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Apagar</span>
+                </button>
+              </div>
+            </article>
+          );
+        })}
       </div>
 
       {/* Modal Adicionar / Editar Serviço */}

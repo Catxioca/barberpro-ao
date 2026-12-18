@@ -2,7 +2,11 @@ import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
 import { BookingError } from './booking-repository';
 import { DEFAULT_BARBERS, DEFAULT_SERVICES } from './constants';
-import { readDemoSnapshot } from './demo-state';
+import {
+  initializeDemoBarbershopStore,
+  readDemoSnapshot,
+  type DemoStoreSnapshot,
+} from './demo-state';
 import {
   getLuandaNow,
   isValidAngolaPhone,
@@ -435,6 +439,7 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
   result: RegisterBarbershopResult;
   demoShopsDelta?: DemoShopsDelta;
   demoOwners?: RegisteredDemoOwner[];
+  demoInit?: { slug: string; snapshot: DemoStoreSnapshot };
 }> {
   const barbershopName = input.barbershopName?.trim() ?? '';
   const ownerName = input.ownerName?.trim() ?? '';
@@ -627,6 +632,27 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
     },
   ];
 
+  const initSnapshot = initializeDemoBarbershopStore(
+    newShop.id,
+    slug,
+    {
+      name: barbershopName,
+      tagline: `Barbearia Premium em ${city} · Atendimento por Marcação`,
+      whatsapp: normalizedPhone,
+      city,
+      neighborhood: '',
+      openingHour: 8,
+      closingHour: 20,
+      workingDays: [0, 1, 2, 3, 4, 5, 6],
+      logoUrl: null,
+    },
+    {
+      name: ownerName,
+      phone: normalizedPhone,
+      email,
+    }
+  );
+
   return {
     result: {
       barbershop: newShop,
@@ -638,5 +664,6 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
     },
     demoShopsDelta: nextDelta,
     demoOwners: nextOwners,
+    demoInit: { slug, snapshot: initSnapshot },
   };
 }

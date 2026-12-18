@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, Clock, MapPin, Phone, Scissors, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Clock, MapPin, Phone, Scissors, ShieldAlert } from 'lucide-react';
 import { BookingFlow } from '@/components/BookingFlow';
 import { getBarbershopProfile } from '@/lib/booking-repository';
-import { formatSlugToBarbershopName } from '@/lib/format';
+import {
+  formatSlugToBarbershopName,
+  formatWorkingDaysLabel,
+  getBarbershopOpenStatus,
+} from '@/lib/format';
 import { getBarbershopPlatformInfo } from '@/lib/platform-repository';
 
 export const runtime = 'edge';
@@ -56,13 +60,19 @@ export default async function BarbershopBookingPage({ params }: PageProps) {
   }
 
   const { barbershop, mode } = profile;
+  const openStatus = getBarbershopOpenStatus(
+    barbershop.openingHour,
+    barbershop.closingHour,
+    barbershop.workingDays
+  );
+  const workingDaysLabel = formatWorkingDaysLabel(barbershop.workingDays);
 
   return (
     <main className="barber-grid-bg min-h-screen">
       {/* Cabeçalho da Barbearia */}
       <header className="border-b border-gold-500/20 bg-obsidian-950/90 backdrop-blur">
         <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Link
               href="/"
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/60 transition hover:text-gold-400"
@@ -71,21 +81,47 @@ export default async function BarbershopBookingPage({ params }: PageProps) {
               <span>BARBERPRO AO</span>
             </Link>
 
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                mode === 'supabase'
-                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                  : 'border-gold-500/35 bg-gold-500/10 text-gold-300'
-              }`}
-            >
-              {mode === 'supabase' ? 'Agenda em Tempo Real' : 'Modo Demonstração'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                  openStatus.isOpen
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    openStatus.isOpen ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                {openStatus.message}
+              </span>
+
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  mode === 'supabase'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                    : 'border-gold-500/35 bg-gold-500/10 text-gold-300'
+                }`}
+              >
+                {mode === 'supabase' ? 'Agenda em Tempo Real' : 'Modo Demonstração'}
+              </span>
+            </div>
           </div>
 
           <div className="mt-4 flex items-start gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-gold-500/45 bg-gold-500/15 text-gold-400">
-              <Scissors className="h-6 w-6" />
-            </div>
+            {barbershop.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={barbershop.logoUrl}
+                alt={barbershop.name}
+                className="h-14 w-14 shrink-0 rounded-2xl border border-gold-500/45 object-cover"
+              />
+            ) : (
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-gold-500/45 bg-gold-500/15 text-gold-400">
+                <Scissors className="h-6 w-6" />
+              </div>
+            )}
             <div>
               <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
                 {barbershop.name}
@@ -104,8 +140,12 @@ export default async function BarbershopBookingPage({ params }: PageProps) {
                   min)
                 </span>
                 <span className="inline-flex items-center gap-1.5">
+                  <CalendarDays className="h-3.5 w-3.5 text-gold-400" />
+                  {workingDaysLabel}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
                   <Phone className="h-3.5 w-3.5 text-gold-400" />
-                  {barbershop.phone}
+                  {barbershop.whatsapp || barbershop.phone}
                 </span>
               </div>
             </div>

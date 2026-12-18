@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { BookingError } from '@/lib/booking-repository';
+import { persistDemoCookies } from '@/lib/demo-state';
 import { persistPlatformCookies, registerNewBarbershop } from '@/lib/platform-repository';
 import type { RegisterBarbershopInput } from '@/types/platform';
 
@@ -25,6 +26,17 @@ export async function POST(request: Request) {
         shopsDelta: created.demoShopsDelta,
         owners: created.demoOwners,
       });
+    }
+    if (created.demoInit) {
+      persistDemoCookies(
+        response,
+        {
+          config: created.demoInit.snapshot.config,
+          services: created.demoInit.snapshot.services,
+          barbers: created.demoInit.snapshot.barbers,
+        },
+        created.demoInit.slug
+      );
     }
     return response;
   } catch (error) {
