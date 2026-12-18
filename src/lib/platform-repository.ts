@@ -450,19 +450,37 @@ function formatSupabaseStepError(
   table: string,
   error: { code?: string; message?: string; details?: string; hint?: string }
 ): BookingError {
-  const pgCode = error.code ?? 'UNKNOWN';
+  const pgCode = (error.code ?? '').trim();
   const rawDetails = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+  const envDiag = getSupabaseEnvDiagnostics();
 
   console.error(`[api/register] Falha no passo "${step}" (tabela: ${table})`, {
-    code: pgCode,
+    code: pgCode || 'TRANSPORT_ERROR',
     message: error.message,
     details: error.details,
     hint: error.hint,
+    urlHost: envDiag.urlHost,
   });
+
+  // Erro de transporte/rede (sem código Postgres -> fetch falhou antes de chegar ao Postgres)
+  if (!pgCode) {
+    const invalidUrlHint =
+      envDiag.urlHost === 'INVALID_URL_FORMAT'
+        ? ' NEXT_PUBLIC_SUPABASE_URL tem formato inválido (deve começar por https://).'
+        : '';
+    return new BookingError(
+      `Falha de ligação ao Supabase no passo "${step}" (tabela "${table}"): ${
+        error.message || 'erro de rede/transporte'
+      }.${invalidUrlHint}`,
+      502,
+      'SUPABASE_TRANSPORT_ERROR',
+      rawDetails
+    );
+  }
 
   if (pgCode === '42501') {
     return new BookingError(
-      `Permissão bloqueada pelas políticas RLS na tabela "${table}". Configure SUPABASE_SERVICE_ROLE_KEY nas variáveis de ambiente do Vercel e execute a migração 007_fix_register_rls.sql no Supabase.`,
+      `Permissão bloqueada pelas políticas RLS na tabela "${table}". Verifique SUPABASE_SERVICE_ROLE_KEY no Vercel e execute 007_fix_register_rls.sql no Supabase.`,
       500,
       'RLS_BLOCKED',
       `${table}: ${rawDetails}`
@@ -479,25 +497,47 @@ function formatSupabaseStepError(
   }
 
   if (pgCode === '23505') {
+    const isShopDuplicate =
+      table === 'barbershops' || (error.message ?? '').toLowerCase().includes('slug');
     return new BookingError(
-      'Já existe um registo duplicado para esta barbearia ou email.',
+      isShopDuplicate
+        ? 'Esta barbearia já existe, escolhe outro nome'
+        : 'Este email ou registo já existe. Tente entrar em /login ou use outros dados.',
       409,
-      'DUPLICATE_RECORD',
+      isShopDuplicate ? 'SLUG_EXISTS' : 'DUPLICATE_RECORD',
+      rawDetails
+    );
+  }
+
+  if (pgCode === '23502') {
+    return new BookingError(
+      `Campo obrigatório em falta ao gravar em "${table}" (${pgCode}): ${error.message || rawDetails}.`,
+      500,
+      'NOT_NULL_VIOLATION',
       rawDetails
     );
   }
 
   if (pgCode === '23503') {
     return new BookingError(
-      `Referência inválida ao gravar em "${table}". Verifique se a migração 005_fase5.sql (tabela subscription_plans) foi aplicada no Supabase.`,
+      `Referência inválida (FK) ao gravar em "${table}". Verifique se a migração 005_fase5.sql (subscription_plans) foi aplicada no Supabase.`,
       500,
       'FOREIGN_KEY_ERROR',
       `${table}: ${rawDetails}`
     );
   }
 
+  if (pgCode === '23514') {
+    return new BookingError(
+      `Valor rejeitado por constraint CHECK em "${table}" (${pgCode}): ${error.message || rawDetails}.`,
+      400,
+      'CHECK_VIOLATION',
+      rawDetails
+    );
+  }
+
   return new BookingError(
-    `Erro ao gravar na tabela "${table}" (${pgCode}): ${error.message || 'erro desconhecido'}.`,
+    `Erro Postgres na tabela "${table}" (${pgCode}): ${error.message || 'erro desconhecido'}.`,
     500,
     'DB_ERROR',
     rawDetails
@@ -570,7 +610,7 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
 
     if (existingSlug) {
       throw new BookingError(
-        `Já existe uma barbearia registada com o endereço /barbearia/${slug}. Escolha outro nome.`,
+        'Esta barbearia já existe, escolhe outro nome',
         409,
         'SLUG_EXISTS'
       );
@@ -578,6 +618,7 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
 
     // 2. Criar utilizador no Supabase Auth
     let createdUserId: string | null = null;
+    let createdFreshAuthUser = false;
     let writeClient = adminClient;
 
     if (adminClient) {
@@ -590,25 +631,60 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
         });
 
       if (adminAuthError || !createdAuth?.user) {
-        console.error('[api/register] Erro em auth.admin.createUser', {
-          code: adminAuthError?.code,
-          status: adminAuthError?.status,
-          message: adminAuthError?.message,
-        });
         const msg = adminAuthError?.message || 'Não foi possível criar a conta de acesso.';
         const isAlreadyRegistered =
           msg.toLowerCase().includes('already') || msg.toLowerCase().includes('registered');
-        throw new BookingError(
-          isAlreadyRegistered
-            ? 'Este email já está registado. Entre em /login ou utilize outro email.'
-            : `Erro ao criar conta no Supabase Auth: ${msg}`,
-          isAlreadyRegistered ? 409 : 400,
-          isAlreadyRegistered ? 'EMAIL_EXISTS' : 'AUTH_ADMIN_CREATE_ERROR',
-          msg
-        );
-      }
 
-      createdUserId = createdAuth.user.id;
+        if (isAlreadyRegistered) {
+          // Verifica se foi um utilizador órfão de uma tentativa anterior falhada (sem user_profiles)
+          const { data: existingProfile } = await adminClient
+            .from('user_profiles')
+            .select('id, barbershop_id')
+            .eq('email', email)
+            .maybeSingle();
+
+          if (!existingProfile) {
+            const { data: usersPage } = await adminClient.auth.admin.listUsers({
+              page: 1,
+              perPage: 200,
+            });
+            const orphanUser = (usersPage?.users ?? []).find(
+              (u) => (u.email ?? '').toLowerCase() === email
+            );
+
+            if (orphanUser) {
+              console.warn('[api/register] A recuperar utilizador Auth órfão sem barbearia', {
+                userId: orphanUser.id,
+              });
+              await adminClient.auth.admin.updateUserById(orphanUser.id, {
+                password,
+                email_confirm: true,
+                user_metadata: { full_name: ownerName, role: 'dono' },
+              });
+              createdUserId = orphanUser.id;
+            }
+          }
+        }
+
+        if (!createdUserId) {
+          console.error('[api/register] Erro em auth.admin.createUser', {
+            code: adminAuthError?.code,
+            status: adminAuthError?.status,
+            message: adminAuthError?.message,
+          });
+          throw new BookingError(
+            isAlreadyRegistered
+              ? 'Este email já está registado. Entre em /login ou utilize outro email.'
+              : `Erro ao criar conta no Supabase Auth: ${msg}`,
+            isAlreadyRegistered ? 409 : 400,
+            isAlreadyRegistered ? 'EMAIL_EXISTS' : 'AUTH_ADMIN_CREATE_ERROR',
+            msg
+          );
+        }
+      } else {
+        createdUserId = createdAuth.user.id;
+        createdFreshAuthUser = true;
+      }
     } else {
       console.warn(
         '[api/register] SUPABASE_SERVICE_ROLE_KEY não configurada; a tentar registo via auth.signUp.'
@@ -659,11 +735,15 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
     }
 
     const rollbackRegistration = async (shopId?: string) => {
-      if (shopId) {
-        await writeClient!.from('barbershops').delete().eq('id', shopId);
-      }
-      if (adminClient && createdUserId) {
-        await adminClient.auth.admin.deleteUser(createdUserId);
+      try {
+        if (shopId) {
+          await writeClient!.from('barbershops').delete().eq('id', shopId);
+        }
+        if (adminClient && createdFreshAuthUser && createdUserId) {
+          await adminClient.auth.admin.deleteUser(createdUserId);
+        }
+      } catch (rollbackErr) {
+        console.error('[api/register] Erro secundário no rollback', rollbackErr);
       }
     };
 
@@ -827,7 +907,7 @@ export async function registerNewBarbershop(input: RegisterBarbershopInput): Pro
   const currentShops = listDemoBarbershops();
   if (currentShops.some((s) => s.slug === slug)) {
     throw new BookingError(
-      `Já existe uma barbearia registada com o endereço /barbearia/${slug}. Escolha outro nome.`,
+      'Esta barbearia já existe, escolhe outro nome',
       409,
       'SLUG_EXISTS'
     );
