@@ -120,3 +120,6 @@ create policy "Dono gere todos os barbeiros da barbearia"
     public.bp_current_role() = 'dono'
     and barbershop_id = public.bp_current_barbershop_id()
   );
+
+-- 5. Recarregar schema cache do PostgREST após alterações de colunas/políticas
+notify pgrst, 'reload schema';

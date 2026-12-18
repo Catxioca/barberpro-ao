@@ -5,7 +5,9 @@ import { persistPlatformCookies, registerNewBarbershop } from '@/lib/platform-re
 import { getSupabaseEnvDiagnostics } from '@/lib/supabase';
 import type { RegisterBarbershopInput } from '@/types/platform';
 
-export const runtime = 'edge';
+// Node.js Serverless Runtime no Vercel: evita falhas de transporte vc/edge/function
+// ao chamar Supabase auth.admin + múltiplos inserts sequenciais.
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
