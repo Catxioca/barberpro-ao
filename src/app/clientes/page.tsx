@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AuthRequiredScreen } from '@/components/AuthRequiredScreen';
 import { BlockedBarbershopScreen } from '@/components/BlockedBarbershopScreen';
 import { ClientsManagerClient } from '@/components/ClientsManagerClient';
 import { PortalShell } from '@/components/PortalShell';
@@ -23,8 +23,27 @@ interface ClientsPageProps {
 
 export default async function ClientsPage({ searchParams }: ClientsPageProps) {
   const session = await getServerSession();
-  if (!session) redirect('/login');
-  if (session.role !== 'dono') redirect('/minha-agenda');
+  if (!session) {
+    return (
+      <AuthRequiredScreen
+        title="Clientes"
+        description="Faça login como Dono para consultar a lista e o histórico de clientes."
+      />
+    );
+  }
+  if (session.role !== 'dono') {
+    return (
+      <AuthRequiredScreen
+        title="Área reservada ao Dono"
+        description="Apenas o Dono pode consultar a gestão de clientes."
+        wrongRole={{
+          currentRoleLabel: 'Barbeiro',
+          homeHref: '/minha-agenda',
+          homeLabel: 'Ir para a Minha Agenda',
+        }}
+      />
+    );
+  }
 
   const platformInfo = await getBarbershopPlatformInfo(session.barbershopSlug);
   if (platformInfo.status === 'bloqueada') {

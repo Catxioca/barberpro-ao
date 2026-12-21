@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import {
   BarChart3,
   Bell,
@@ -26,7 +26,6 @@ interface PortalShellProps {
 
 export function PortalShell({ session, children }: PortalShellProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
   const navItems =
@@ -48,8 +47,7 @@ export function PortalShell({ session, children }: PortalShellProps) {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } finally {
-      router.push('/login');
-      router.refresh();
+      window.location.assign('/login');
     }
   }
 

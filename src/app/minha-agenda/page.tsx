@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AuthRequiredScreen } from '@/components/AuthRequiredScreen';
 import { BarberAgendaClient } from '@/components/BarberAgendaClient';
 import { BlockedBarbershopScreen } from '@/components/BlockedBarbershopScreen';
 import { PortalShell } from '@/components/PortalShell';
@@ -17,8 +17,27 @@ export const metadata: Metadata = {
 
 export default async function MyAgendaPage() {
   const session = await getServerSession();
-  if (!session) redirect('/login');
-  if (session.role !== 'barbeiro') redirect('/dashboard');
+  if (!session) {
+    return (
+      <AuthRequiredScreen
+        title="Minha Agenda"
+        description="Faça login na sua conta de Barbeiro para ver as suas marcações do dia."
+      />
+    );
+  }
+  if (session.role !== 'barbeiro') {
+    return (
+      <AuthRequiredScreen
+        title="Área reservada ao Barbeiro"
+        description="A sua conta tem perfil de Dono. Aceda ao painel de gestão abaixo."
+        wrongRole={{
+          currentRoleLabel: 'Dono',
+          homeHref: '/dashboard',
+          homeLabel: 'Ir para o Dashboard',
+        }}
+      />
+    );
+  }
 
   const platformInfo = await getBarbershopPlatformInfo(session.barbershopSlug);
   if (platformInfo.status === 'bloqueada') {

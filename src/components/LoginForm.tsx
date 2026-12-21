@@ -2,7 +2,6 @@
 
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, Lock, Mail, Scissors, ShieldCheck, UserCheck } from 'lucide-react';
 
 interface LoginFormProps {
@@ -10,7 +9,6 @@ interface LoginFormProps {
 }
 
 export function LoginForm({ isSupabaseMode }: LoginFormProps) {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -33,8 +31,7 @@ export function LoginForm({ isSupabaseMode }: LoginFormProps) {
         return;
       }
 
-      router.push(payload.redirectTo || '/dashboard');
-      router.refresh();
+      window.location.assign(payload.redirectTo || '/dashboard');
     } catch {
       setError('Erro de ligação ao servidor. Verifique a internet e tente novamente.');
     } finally {
