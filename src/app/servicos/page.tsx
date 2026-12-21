@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AuthRequiredScreen } from '@/components/AuthRequiredScreen';
 import { BlockedBarbershopScreen } from '@/components/BlockedBarbershopScreen';
 import { PortalShell } from '@/components/PortalShell';
 import { ServicesManagerClient } from '@/components/ServicesManagerClient';
@@ -17,8 +17,27 @@ export const metadata: Metadata = {
 
 export default async function ServicesPage() {
   const session = await getServerSession();
-  if (!session) redirect('/login');
-  if (session.role !== 'dono') redirect('/minha-agenda');
+  if (!session) {
+    return (
+      <AuthRequiredScreen
+        title="Gestão de Serviços"
+        description="Faça login como Dono para editar nomes, preços em Kz e duração dos seus serviços."
+      />
+    );
+  }
+  if (session.role !== 'dono') {
+    return (
+      <AuthRequiredScreen
+        title="Área reservada ao Dono"
+        description="Apenas o Dono pode gerir os serviços e preços da barbearia."
+        wrongRole={{
+          currentRoleLabel: 'Barbeiro',
+          homeHref: '/minha-agenda',
+          homeLabel: 'Ir para a Minha Agenda',
+        }}
+      />
+    );
+  }
 
   const platformInfo = await getBarbershopPlatformInfo(session.barbershopSlug);
   if (platformInfo.status === 'bloqueada') {

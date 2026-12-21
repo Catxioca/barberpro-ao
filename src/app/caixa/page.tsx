@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AuthRequiredScreen } from '@/components/AuthRequiredScreen';
 import { BlockedBarbershopScreen } from '@/components/BlockedBarbershopScreen';
 import { CashClosingClient } from '@/components/CashClosingClient';
 import { PortalShell } from '@/components/PortalShell';
@@ -17,8 +17,27 @@ export const metadata: Metadata = {
 
 export default async function CashPage() {
   const session = await getServerSession();
-  if (!session) redirect('/login');
-  if (session.role !== 'dono') redirect('/minha-agenda');
+  if (!session) {
+    return (
+      <AuthRequiredScreen
+        title="Fecho de Caixa"
+        description="Faça login como Dono para consultar o fecho de caixa diário em Kwanzas."
+      />
+    );
+  }
+  if (session.role !== 'dono') {
+    return (
+      <AuthRequiredScreen
+        title="Área reservada ao Dono"
+        description="Apenas o Dono pode consultar o fecho de caixa."
+        wrongRole={{
+          currentRoleLabel: 'Barbeiro',
+          homeHref: '/minha-agenda',
+          homeLabel: 'Ir para a Minha Agenda',
+        }}
+      />
+    );
+  }
 
   const platformInfo = await getBarbershopPlatformInfo(session.barbershopSlug);
   if (platformInfo.status === 'bloqueada') {

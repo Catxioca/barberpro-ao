@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AlreadyLoggedInScreen } from '@/components/AlreadyLoggedInScreen';
 import { LoginForm } from '@/components/LoginForm';
 import { getHomeRouteForRole, getServerSession } from '@/lib/auth';
 import { isSupabaseConfigured } from '@/lib/supabase';
@@ -14,13 +14,23 @@ export const metadata: Metadata = {
 
 export default async function LoginPage() {
   const session = await getServerSession();
-  if (session) {
-    redirect(getHomeRouteForRole(session.role));
-  }
 
   return (
     <main className="barber-grid-bg flex min-h-screen items-center justify-center px-4 py-10">
-      <LoginForm isSupabaseMode={isSupabaseConfigured()} />
+      {session ? (
+        <AlreadyLoggedInScreen
+          userName={session.fullName}
+          subtitle={session.barbershopName}
+          roleLabel={session.role === 'dono' ? 'Dono' : 'Barbeiro'}
+          destinationHref={getHomeRouteForRole(session.role)}
+          destinationLabel={
+            session.role === 'dono' ? 'Ir para o Dashboard' : 'Ir para a Minha Agenda'
+          }
+          logoutEndpoint="/api/auth/logout"
+        />
+      ) : (
+        <LoginForm isSupabaseMode={isSupabaseConfigured()} />
+      )}
     </main>
   );
 }

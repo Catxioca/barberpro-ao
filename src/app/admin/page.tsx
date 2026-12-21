@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
+import { AuthRequiredScreen } from '@/components/AuthRequiredScreen';
 import { SuperAdminDashboardClient } from '@/components/SuperAdminDashboardClient';
 import { getSuperAdminDashboardData } from '@/lib/platform-repository';
 import { getSuperAdminSession } from '@/lib/super-admin-auth';
@@ -15,7 +15,14 @@ export const metadata: Metadata = {
 export default async function SuperAdminPage() {
   const session = await getSuperAdminSession();
   if (!session) {
-    redirect('/admin/login');
+    return (
+      <AuthRequiredScreen
+        title="Painel Super Admin"
+        description="Inicie sessão como Super Administrador para gerir todas as barbearias da plataforma."
+        loginHref="/admin/login"
+        loginLabel="Fazer login Super Admin"
+      />
+    );
   }
 
   const initialData = await getSuperAdminDashboardData(session);

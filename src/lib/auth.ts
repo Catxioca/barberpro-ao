@@ -174,8 +174,12 @@ export async function getServerSession(): Promise<AuthSession | null> {
     if (!session.accessToken) return null;
     const client = getAuthenticatedSupabaseClient(session.accessToken);
     if (!client) return null;
-    const { data, error } = await client.auth.getUser(session.accessToken);
-    if (error || !data?.user) {
+    try {
+      const { data, error } = await client.auth.getUser(session.accessToken);
+      if (error || !data?.user) {
+        return null;
+      }
+    } catch {
       return null;
     }
   }
